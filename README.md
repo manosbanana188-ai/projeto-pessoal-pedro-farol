@@ -16,8 +16,8 @@ O Farol recebe o arquivo `.eml` de um e-mail reportado e devolve um **veredito**
 
 | | |
 |---|---|
-| **Triagem** | Mais de 50 verificações: SPF/DKIM/DMARC, domínios que imitam marcas (`micros0ft`, `gooogle`), nome de exibição falso, Reply-To desviado, links que mentem o destino, formulários de senha, anexos perigosos, extensão dupla, RLO, linguagem de pressão. |
-| **Quishing** | Lê QR codes em imagens do corpo, imagens anexadas e páginas de PDF, e analisa o link escondido. Links clicáveis dentro de PDFs também entram. |
+| **Triagem** | Mais de 50 verificações, com imitação de marcas brasileiras, dos sites mais populares e **dos domínios da sua organização**: SPF/DKIM/DMARC, domínios que imitam marcas (`micros0ft`, `gooogle`), nome de exibição falso, Reply-To desviado, links que mentem o destino, formulários de senha, anexos perigosos, extensão dupla, RLO, linguagem de pressão. |
+| **Quishing** | Lê QR codes em imagens do corpo, imagens anexadas e páginas de PDF, e analisa o link escondido. Também aceita **só a imagem do QR, um print colado com Ctrl+V ou um PDF solto**, e reconhece cobranças **Pix** (recebedor, valor, chave). |
 | **Rota do e-mail** | Cada servidor dos cabeçalhos `Received`, com IP, país (base local), protocolo, tempo entre saltos e alerta de horário fora de ordem. |
 | **MITRE ATT&CK** | Cada indicador aponta a técnica: T1566.002, T1656, T1036.007, T1672… |
 | **Caça (KQL)** | Consultas prontas para Microsoft Defender XDR e Sentinel: quem mais recebeu, quem clicou, outros e-mails com os mesmos links, onde o anexo apareceu. |
@@ -102,7 +102,8 @@ A saída mostra precisão, recall, F1 e taxa de falso positivo em dois critério
 Quando um usuário **encaminha como anexo**, o Farol detecta o e-mail anexado e oferece um botão para analisá-lo.
 
 ## Personalizar
-- **Marcas monitoradas:** lista `BRANDS` em `web/js/analyzer.js`. Vale adicionar a sua empresa.
+- **Domínios da sua organização:** cadastre na própria página de análise. O Farol acusa qualquer domínio que os imite, que é o truque mais comum em golpes direcionados e em simulações de phishing.
+- **Marcas monitoradas:** lista `BRANDS` em `web/js/analyzer.js` (Microsoft, Google, bancos, Correios, gov.br…).
 - **Pesos e limites:** cada `add('alto', 22, …)` no analyzer; os limites de veredito ficam em `THRESHOLDS`.
 - **Técnicas ATT&CK:** mapa em `web/js/mitre.js`.
 - **Consultas KQL:** `web/js/kql.js` (o período padrão é de 30 dias).
@@ -117,5 +118,6 @@ Quando um usuário **encaminha como anexo**, o Farol detecta o e-mail anexado e 
 - [jsQR](https://github.com/cozmo/jsQR) e [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0)
 - <a href="https://db-ip.com">IP Geolocation by DB-IP</a> (CC BY 4.0)
 - Técnicas: [MITRE ATT&CK®](https://attack.mitre.org/)
+- Lista de sites populares: pacote `top-sites` (MIT), baseado no Moz Top 500
 
 Licença MIT.

@@ -31,7 +31,24 @@
     { name: 'Correios', keys: ['correios'], domains: ['correios.com.br'] },
     { name: 'Receita Federal / gov.br', keys: ['receitafederal', 'govbr'], domains: ['gov.br'] },
     { name: 'Mercado Livre', keys: ['mercadolivre', 'mercadopago'], domains: ['mercadolivre.com.br', 'mercadopago.com.br', 'mercadolibre.com'] },
-    { name: 'Serasa', keys: ['serasa'], domains: ['serasa.com.br', 'serasaexperian.com.br'] }
+    { name: 'Serasa', keys: ['serasa'], domains: ['serasa.com.br', 'serasaexperian.com.br'] },
+    { name: 'Banco Inter', keys: ['bancointer'], domains: ['bancointer.com.br', 'inter.co'] },
+    { name: 'C6 Bank', keys: ['c6bank'], domains: ['c6bank.com.br'] },
+    { name: 'PicPay', keys: ['picpay'], domains: ['picpay.com'] },
+    { name: 'PagBank / PagSeguro', keys: ['pagbank', 'pagseguro'], domains: ['pagbank.com.br', 'pagseguro.uol.com.br', 'pagseguro.com.br'] },
+    { name: 'Sicredi', keys: ['sicredi'], domains: ['sicredi.com.br'] },
+    { name: 'Sicoob', keys: ['sicoob'], domains: ['sicoob.com.br'] },
+    { name: 'Magalu', keys: ['magazineluiza', 'magalu'], domains: ['magazineluiza.com.br', 'magalu.com', 'magalu.com.br'] },
+    { name: 'Americanas', keys: ['americanas'], domains: ['americanas.com.br'] },
+    { name: 'Casas Bahia', keys: ['casasbahia'], domains: ['casasbahia.com.br'] },
+    { name: 'Shopee', keys: ['shopee'], domains: ['shopee.com.br', 'shopee.com'] },
+    { name: 'iFood', keys: ['ifood'], domains: ['ifood.com.br'] },
+    { name: 'Drogasil / Droga Raia', keys: ['drogasil', 'drogaraia'], domains: ['drogasil.com.br', 'drogaraia.com.br'] },
+    { name: 'Detran', keys: ['detran'], domains: ['gov.br'] },
+    { name: 'INSS', keys: ['meuinss', 'inss'], domains: ['gov.br'], tokenOnly: true },
+    { name: 'Vivo', keys: ['vivo'], domains: ['vivo.com.br', 'telefonica.com.br'], tokenOnly: true },
+    { name: 'Claro', keys: ['claro'], domains: ['claro.com.br'], tokenOnly: true },
+    { name: 'Sem Parar', keys: ['semparar'], domains: ['semparar.com.br'] }
   ];
 
   var FREEMAIL = ['gmail.com', 'googlemail.com', 'hotmail.com', 'outlook.com', 'live.com', 'yahoo.com', 'yahoo.com.br',
@@ -178,11 +195,38 @@
   }
 
   // Verifica se um host imita uma marca. Retorna {brand, kind} ou null.
+  // Domínios da organização de quem analisa (configurados na tela). Viram "marcas" protegidas.
+  var ORG = [];
+
+  function normalizeDomain(d) {
+    d = String(d || '').trim().toLowerCase()
+      .replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/[\/?#:].*$/, '').replace(/\.$/, '');
+    return /^([a-z0-9-]+\.)+[a-z]{2,}$/.test(d) ? registrable(d) : '';
+  }
+
+  function setOrgDomains(list) {
+    var seen = {};
+    ORG = (list || []).map(normalizeDomain).filter(function (d) {
+      if (!d || seen[d]) return false;
+      seen[d] = true;
+      return true;
+    }).slice(0, 20).map(function (d) {
+      var label = plain(mainLabel(d));
+      return { name: d, keys: [label], domains: [d], org: true, tokenOnly: label.length < 5 };
+    });
+    return ORG.map(function (b) { return b.name; });
+  }
+
+  function allBrands() {
+    return ORG.concat(BRANDS);
+  }
+
   function brandLookalike(host) {
     if (!host || isIp(host)) return null;
     host = host.toLowerCase();
-    for (var b = 0; b < BRANDS.length; b++) {
-      if (inList(host, BRANDS[b].domains)) return null; // é oficial
+    var BR = allBrands();
+    for (var b = 0; b < BR.length; b++) {
+      if (inList(host, BR[b].domains)) return null; // é oficial
     }
     var reg = registrable(host);
     var sub = host.slice(0, host.length - reg.length).replace(/\.$/, '');
@@ -191,21 +235,21 @@
     var plainHost = plain(label + sub);
     var skelHost = skeleton(label + sub);
 
-    for (var i = 0; i < BRANDS.length; i++) {
-      var brand = BRANDS[i];
+    for (var i = 0; i < BR.length; i++) {
+      var brand = BR[i];
       for (var k = 0; k < brand.keys.length; k++) {
         var key = brand.keys[k];
         var tokenHit = tokens.some(function (t) { return t === key || skeleton(t) === key; });
         if (brand.tokenOnly && key.length < 8) {
-          if (tokenHit) return { brand: brand.name, kind: tokens.indexOf(key) !== -1 ? 'nome' : 'troca' };
+          if (tokenHit) return { brand: brand.name, org: !!brand.org, kind: tokens.indexOf(key) !== -1 ? 'nome' : 'troca' };
           continue;
         }
-        if (plainHost.indexOf(key) !== -1) return { brand: brand.name, kind: 'nome' };
-        if (skelHost.indexOf(key) !== -1) return { brand: brand.name, kind: 'troca' };
+        if (plainHost.indexOf(key) !== -1) return { brand: brand.name, org: !!brand.org, kind: 'nome' };
+        if (skelHost.indexOf(key) !== -1) return { brand: brand.name, org: !!brand.org, kind: 'troca' };
         if (key.length >= 6) {
           for (var t = 0; t < tokens.length; t++) {
             var d = levenshtein(tokens[t], key);
-            if (d > 0 && d <= (key.length >= 8 ? 2 : 1)) return { brand: brand.name, kind: 'digitacao' };
+            if (d > 0 && d <= (key.length >= 8 ? 2 : 1)) return { brand: brand.name, org: !!brand.org, kind: 'digitacao' };
           }
         }
       }
@@ -213,11 +257,43 @@
     return null;
   }
 
+  // Sites populares (js/sites.js): só imitação por hífen, troca de caracteres ou erro de digitação.
+  var SITE_INDEX = null;
+  function siteIndex() {
+    if (SITE_INDEX) return SITE_INDEX;
+    SITE_INDEX = { byLabel: {}, all: [] };
+    (global.FarolSites || []).forEach(function (s) {
+      SITE_INDEX.byLabel[s.k] = s.d;
+      SITE_INDEX.all.push(s);
+    });
+    return SITE_INDEX;
+  }
+
+  function siteLookalike(host) {
+    var idx = siteIndex();
+    if (!idx.all.length || !host || isIp(host)) return null;
+    var reg = registrable(host.toLowerCase());
+    for (var i = 0; i < idx.all.length; i++) if (idx.all[i].d.indexOf(reg) !== -1) return null; // é o próprio site
+    var label = mainLabel(reg);
+    var p = plain(label), sk = skeleton(label);
+    if (idx.byLabel[label]) return null; // mesmo nome em outra extensão (.com.br, .net): sem como afirmar
+    if (p !== label && idx.byLabel[p]) return { brand: idx.byLabel[p][0], kind: 'hifen', site: true };
+    if (sk !== p && idx.byLabel[sk]) return { brand: idx.byLabel[sk][0], kind: 'troca', site: true };
+    if (p.length >= 8) {
+      for (var j = 0; j < idx.all.length; j++) {
+        var k = idx.all[j].k;
+        if (k.length >= 8 && Math.abs(k.length - p.length) <= 1 && levenshtein(p, k) === 1) return { brand: idx.all[j].d[0], kind: 'digitacao', site: true };
+      }
+    }
+    return null;
+  }
+
   function brandInText(text) {
+    var BR = allBrands();
     var n = ' ' + norm(text).replace(/[^a-z0-9]+/g, ' ') + ' ';
     var squashed = n.replace(/ /g, '');
-    for (var i = 0; i < BRANDS.length; i++) {
-      var brand = BRANDS[i];
+    for (var i = 0; i < BR.length; i++) {
+      var brand = BR[i];
       for (var k = 0; k < brand.keys.length; k++) {
         var key = brand.keys[k];
         if (brand.tokenOnly || key.length < 6) {
@@ -232,6 +308,10 @@
   }
 
   // oficial = domínio da marca que não seja um webmail aberto a qualquer pessoa (ex.: "Microsoft" via hotmail.com não conta)
+  function lookalike(host) {
+    return brandLookalike(host) || siteLookalike(host);
+  }
+
   function isOfficialFor(brand, domain) {
     return !!(domain && inList(domain, brand.domains) && !inList(domain, FREEMAIL));
   }
@@ -323,8 +403,8 @@
     if (!isIp(host) && SUSPICIOUS_TLDS.indexOf(tld(host)) !== -1) {
       flags.push({ id: 'link-tld', w: 7, level: 'medio', label: 'Extensão de domínio muito usada em golpes (.' + tld(host) + ')' });
     }
-    var look = brandLookalike(host);
-    if (look) flags.push({ id: 'link-brand', w: 22, level: 'alto', label: 'Link usa o nome de ' + look.brand + ' em domínio não oficial' });
+    var look = lookalike(host);
+    if (look) flags.push({ id: 'link-brand', w: look.org ? 30 : 22, level: 'alto', label: look.org ? 'Link imita o domínio da sua organização (' + look.brand + ')' : (look.site ? 'Link imita ' + look.brand : 'Link usa o nome de ' + look.brand + ' em domínio não oficial') });
 
     var ext = fileExt(url.pathname);
     if (DANGEROUS_EXT.indexOf(ext) !== -1 || MACRO_EXT.indexOf(ext) !== -1 || ARCHIVE_EXT.indexOf(ext) !== -1 || ext === 'html' || ext === 'htm') {
@@ -372,6 +452,7 @@
   // ---------- análise principal ----------
   function analyze(msg, extra) {
     extra = extra || {};
+    setOrgDomains(extra.orgDomains || []);
     var indicators = [];
     function add(level, weight, title, evidence, id) {
       indicators.push({ id: id || title, level: level, weight: weight, title: title, evidence: evidence || '' });
@@ -410,11 +491,14 @@
     if (!from.address) {
       add('medio', 10, 'Remetente ausente ou ilegível', msg.get('from') || '(sem cabeçalho From)', 'from-missing');
     } else {
-      var look = brandLookalike(from.domain);
-      if (look) {
+      var look = lookalike(from.domain);
+      if (look && look.org) {
+        add('alto', 50, 'Domínio do remetente imita o da sua organização (' + look.brand + ')', from.domain, 'from-lookalike');
+      } else if (look) {
         var titles = {
           nome: 'Domínio do remetente usa o nome de ' + look.brand + ' sem ser oficial',
           troca: 'Domínio do remetente imita ' + look.brand + ' trocando caracteres',
+          hifen: 'Domínio do remetente imita ' + look.brand + ' com um hífen a mais',
           digitacao: 'Domínio do remetente é parecido com ' + look.brand + ' (erro de digitação proposital)'
         };
         add('alto', look.kind === 'nome' ? 24 : 30, titles[look.kind], from.domain, 'from-lookalike');
@@ -444,7 +528,7 @@
         var rtFree = inList(replyTo.domain, FREEMAIL);
         add(rtFree ? 'alto' : 'medio', rtFree ? 18 : 14, 'Resposta vai para outro domínio',
           'From: ' + from.domain + ' → Reply-To: ' + replyTo.address, 'reply-to');
-        var rtLook = brandLookalike(replyTo.domain);
+        var rtLook = lookalike(replyTo.domain);
         if (rtLook) add('alto', 15, 'Reply-To imita ' + rtLook.brand, replyTo.domain, 'reply-to-look');
       }
       if (returnPath.domain && registrable(returnPath.domain) !== fromReg) {
@@ -648,12 +732,70 @@
     };
   }
 
+  /*
+   * Análise de um arquivo que não é e-mail: imagem com QR code ou PDF.
+   * Só há links para julgar, então o veredito vem do pior alerta encontrado:
+   * qualquer alerta alto = Phishing, qualquer médio = Suspeito.
+   */
+  function analyzeLinks(links, extra) {
+    extra = extra || {};
+    setOrgDomains(extra.orgDomains || []);
+    var indicators = [];
+    function add(level, weight, title, evidence, id) {
+      indicators.push({ id: id || title, level: level, weight: weight, title: title, evidence: evidence || '' });
+    }
+    var list = (links || []).slice(0, 200).map(function (l) {
+      return { href: l.href, text: l.text || '', source: l.source, origin: l.origin || '' };
+    });
+    var groups = {};
+    list.forEach(function (link) {
+      link.flags = analyzeLink(link);
+      link.defanged = defang(link.href);
+      link.flags.forEach(function (f) {
+        var g = groups[f.id] = groups[f.id] || { flag: f, count: 0, example: link };
+        g.count++;
+      });
+    });
+    Object.keys(groups).forEach(function (id) {
+      var g = groups[id];
+      add(g.flag.level, g.flag.w, g.flag.label, trunc(g.example.defanged, 90) + (g.count > 1 ? '  (+' + (g.count - 1) + ')' : ''), id);
+    });
+    var hasHigh = indicators.some(function (i) { return i.level === 'alto'; });
+    var hasMed = indicators.some(function (i) { return i.level === 'medio'; });
+    var score = 0;
+    indicators.forEach(function (i) { score += i.weight; });
+    score = Math.min(100, score);
+    var techniques = {};
+    if (global.FarolMitre) indicators.forEach(function (i) {
+      i.mitre = global.FarolMitre.forIndicator(i.id);
+      i.mitre.forEach(function (t) { techniques[t.id] = t; });
+    });
+    var order = { alto: 0, medio: 1, baixo: 2, info: 3, ok: 4 };
+    indicators.sort(function (a, b) { return order[a.level] - order[b.level] || b.weight - a.weight; });
+    return {
+      mode: 'arquivo',
+      score: score,
+      verdict: hasHigh ? 'phishing' : hasMed ? 'suspeito' : 'seguro',
+      indicators: indicators,
+      techniques: Object.keys(techniques).sort().map(function (k) { return techniques[k]; }),
+      links: list,
+      attachments: [],
+      route: null,
+      auth: { spf: '', dkim: '', dmarc: '' },
+      summary: { subject: '', from: { name: '', address: '', domain: '' }, replyTo: { address: '' }, returnPath: { address: '' }, to: '', date: '', messageId: '' },
+      bodyText: '',
+      warnings: []
+    };
+  }
+
   global.FarolAnalyzer = {
+    analyzeLinks: analyzeLinks,
     analyze: analyze,
     defang: defang,
     registrable: registrable,
     parseHtml: parseHtml,
-    brandLookalike: brandLookalike,
+    normalizeDomain: normalizeDomain,
+    brandLookalike: lookalike,
     THRESHOLDS: THRESHOLDS
   };
 })(typeof window !== 'undefined' ? window : globalThis);

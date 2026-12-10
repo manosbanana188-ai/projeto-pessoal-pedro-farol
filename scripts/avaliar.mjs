@@ -15,7 +15,7 @@ import { DOMParser } from 'linkedom';
 
 globalThis.DOMParser = DOMParser;
 const root = new URL('..', import.meta.url).pathname;
-for (const f of ['parser', 'mitre', 'route', 'analyzer']) await import(join(root, 'web', 'js', f + '.js'));
+for (const f of ['sites', 'parser', 'mitre', 'route', 'analyzer']) await import(join(root, 'web', 'js', f + '.js'));
 const { FarolParser, FarolAnalyzer } = globalThis;
 
 function args() {

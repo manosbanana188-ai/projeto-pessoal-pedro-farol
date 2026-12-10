@@ -15,6 +15,10 @@
     suspeito: { label: 'SUSPEITO', title: 'Suspeito: revise antes de agir', cls: 'suspeito' },
     seguro: { label: 'SEGURO', title: 'Sem sinais fortes de phishing', cls: 'seguro' }
   };
+  function verdictOf(r) {
+    if (r.verdict === 'neutro') return { label: r.neutralLabel || 'SEM LINK', title: r.neutralTitle || 'QR code sem link', cls: 'neutro' };
+    return VERDICTS[r.verdict];
+  }
   var LEVEL_LABEL = { alto: 'ALTO', medio: 'MÉDIO', baixo: 'BAIXO', info: 'INFO', ok: 'OK' };
 
   var $report = document.getElementById('report');
@@ -66,6 +70,7 @@
   }
 
   function verdictIcon(v) {
+    if (v === 'neutro') return svg('0 0 20 20', [['rect', { x: 2, y: 2, width: 16, height: 16 }], ['path', { d: 'M10 9v5' }], ['path', { d: 'M10 6v.5' }]], 'vicon');
     if (v === 'seguro') return svg('0 0 20 20', [['rect', { x: 2, y: 2, width: 16, height: 16 }], ['path', { d: 'M6 10.2l2.8 2.8L14.2 7.4' }]], 'vicon');
     if (v === 'suspeito') return svg('0 0 20 20', [['path', { d: 'M10 2.5L18 17H2z' }], ['path', { d: 'M10 8v4' }], ['path', { d: 'M10 14.5v.5' }]], 'vicon');
     return svg('0 0 20 20', [['path', { d: 'M6.5 2.5h7l4 4v7l-4 4h-7l-4-4v-7z' }], ['path', { d: 'M7.5 7.5l5 5M12.5 7.5l-5 5' }]], 'vicon');
@@ -104,6 +109,75 @@
   }
 
   // ---------- entrada ----------
+  function fileKind(file) {
+    var n = (file.name || '').toLowerCase();
+    if (/^image\//.test(file.type) || /\.(png|jpe?g|gif|webp|bmp)$/.test(n)) return 'imagem';
+    if (file.type === 'application/pdf' || /\.pdf$/.test(n)) return 'pdf';
+    return 'eml';
+  }
+
+  // Imagem com QR code ou PDF solto (sem e-mail em volta)
+  function runFile(bytes, name, mime) {
+    if (busy) return;
+    if (!window.FarolQR) { showError('A leitura de QR code não está disponível nesta versão.'); return; }
+    busy = true;
+    lastRun = { bytes: bytes, name: name, parent: '', mime: mime };
+    setBusy(true);
+    showLoading(name);
+    FarolQR.scan([{ filename: name, contentType: mime, bytes: bytes }], null).then(function (qr) {
+      if (!qr.codes.length && !qr.links.length) {
+        var msg = /pdf/.test(mime)
+          ? 'Nenhum QR code nem link encontrado neste PDF.' + (qr.notes.length ? ' ' + qr.notes.join(' ') : '')
+          : 'Nenhum QR code encontrado na imagem. Tente uma foto mais nítida, de frente e com o QR inteiro aparecendo, ou um print da tela.';
+        showError(msg);
+        return null;
+      }
+      var pix = qr.codes.map(function (c) { return FarolQR.parsePix(c.data); }).filter(Boolean);
+      pix.forEach(function (p) {
+        if (p.url) qr.links.push({ href: 'https://' + p.url.replace(/^https?:\/\//, ''), text: '', source: 'qr', origin: 'Pix (cobrança dinâmica)' });
+      });
+      var result = FarolAnalyzer.analyzeLinks(qr.links, { orgDomains: orgDomains });
+      if (!result.links.length) {
+        result.verdict = 'neutro';
+        result.neutralLabel = pix.length ? 'PIX' : 'SEM LINK';
+        result.neutralTitle = pix.length ? 'Cobrança Pix: confira o recebedor' : 'QR code sem link';
+      }
+      result.orgDomains = orgDomains.slice();
+      result.qr = qr;
+      result.warnings = qr.notes.slice();
+      result.pix = pix;
+      result.bodyText = qr.codes.map(function (c) { return '[' + c.origin + ']\n' + c.data; }).join('\n\n');
+      return sha256(bytes).then(function (h) {
+        result.kql = window.FarolKQL ? FarolKQL.build(result) : [];
+        var entry = { name: name, parent: '', msg: null, result: result, fileHash: h, at: new Date(), mode: 'arquivo' };
+        history = history.filter(function (x) { return x.name !== name; });
+        history.unshift(entry);
+        if (history.length > MAX_HISTORY) history.pop();
+        renderHistory();
+        render(entry);
+      });
+    }).catch(function (e) {
+      showError('A leitura falhou (' + (e && e.message ? e.message : 'erro desconhecido') + '). Tente outra imagem ou o PDF original.');
+    }).then(function () {
+      busy = false;
+      setBusy(false);
+    });
+  }
+
+  // Colar print da tela (Ctrl+V) com QR code
+  document.addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === 'file' && /^image\//.test(items[i].type)) {
+        var f = items[i].getAsFile();
+        if (!f) continue;
+        e.preventDefault();
+        f.arrayBuffer().then(function (buf) { runFile(new Uint8Array(buf), 'imagem-colada.png', f.type || 'image/png'); });
+        return;
+      }
+    }
+  });
+
   function handleFile(file) {
     if (!file) return;
     if (file.size > MAX_BYTES) {
@@ -118,13 +192,57 @@
       showError('O arquivo está vazio. Escolha outro .eml ou cole o código-fonte do e-mail.');
       return;
     }
+    var kind = fileKind(file);
     var reader = new FileReader();
-    reader.onload = function () { run(new Uint8Array(reader.result), file.name); };
+    reader.onload = function () {
+      var bytes = new Uint8Array(reader.result);
+      if (kind === 'eml') run(bytes, file.name);
+      else runFile(bytes, file.name, file.type || (kind === 'pdf' ? 'application/pdf' : 'image/png'));
+    };
     reader.onerror = function () { showError('O navegador não conseguiu ler o arquivo. Tente de novo ou cole o código-fonte do e-mail.'); };
     reader.readAsArrayBuffer(file);
   }
 
   var busy = false;
+  var lastRun = null;
+
+  // ---------- domínios da organização (configuração, salva só neste navegador) ----------
+  var ORG_KEY = 'farol.dominios-organizacao';
+  var orgDomains = [];
+  try { orgDomains = JSON.parse(localStorage.getItem(ORG_KEY) || '[]'); } catch (e) { orgDomains = []; }
+  if (!Array.isArray(orgDomains)) orgDomains = [];
+
+  var $orgInput = document.getElementById('org-input');
+  var $orgStatus = document.getElementById('org-status');
+  var $orgCount = document.getElementById('org-count');
+
+  function showOrg() {
+    if (!$orgInput) return;
+    $orgInput.value = orgDomains.join(', ');
+    $orgCount.textContent = orgDomains.length ? '(' + orgDomains.length + ')' : '';
+  }
+  showOrg();
+
+  if ($orgInput) {
+    document.getElementById('org-save').addEventListener('click', function () {
+      var raw = $orgInput.value.split(/[\s,;]+/).filter(Boolean);
+      var valid = raw.map(FarolAnalyzer.normalizeDomain).filter(Boolean);
+      var invalid = raw.filter(function (d) { return !FarolAnalyzer.normalizeDomain(d); });
+      orgDomains = valid.filter(function (d, i) { return valid.indexOf(d) === i; }).slice(0, 20);
+      try { localStorage.setItem(ORG_KEY, JSON.stringify(orgDomains)); } catch (e) { /* sem armazenamento: vale só nesta aba */ }
+      showOrg();
+      $orgStatus.textContent = invalid.length
+        ? 'Ignorado (não parece domínio): ' + invalid.slice(0, 3).join(', ')
+        : (orgDomains.length ? 'Salvo.' : 'Lista vazia.');
+      if (lastRun) {
+        if (lastRun.mime) runFile(lastRun.bytes, lastRun.name, lastRun.mime);
+        else run(lastRun.bytes, lastRun.name, lastRun.parent);
+      }
+    });
+    $orgInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); document.getElementById('org-save').click(); }
+    });
+  }
 
   function showLoading(name) {
     $report.textContent = '';
@@ -148,6 +266,7 @@
       return;
     }
     busy = true;
+    lastRun = { bytes: bytes, name: name, parent: parentName || '' };
     setBusy(true);
     showLoading(name);
 
@@ -156,7 +275,8 @@
     var qrScan = window.FarolQR ? FarolQR.scan(msg.attachments, doc) : Promise.resolve({ codes: [], links: [], notes: [], scanned: 0 });
 
     qrScan.then(function (qr) {
-      var result = FarolAnalyzer.analyze(msg, { links: qr.links });
+      var result = FarolAnalyzer.analyze(msg, { links: qr.links, orgDomains: orgDomains });
+      result.orgDomains = orgDomains.slice();
       result.qr = qr;
       if (qr.notes.length) result.warnings = (result.warnings || []).concat(qr.notes);
       var entry = { name: name, parent: parentName || '', msg: msg, result: result, fileHash: '', at: new Date() };
@@ -179,6 +299,7 @@
         entry.fileHash = all[1];
         result.attachments.forEach(function (a, i) { a.sha256 = all[2][i]; });
         result.kql = window.FarolKQL ? FarolKQL.build(result) : [];
+        history = history.filter(function (h) { return !(h.name === entry.name && h.parent === entry.parent); });
         history.unshift(entry);
         if (history.length > MAX_HISTORY) history.pop();
         renderHistory();
@@ -256,7 +377,7 @@
     $recent.textContent = '';
     $recentEmpty.hidden = history.length > 0;
     history.forEach(function (h) {
-      var v = VERDICTS[h.result.verdict];
+      var v = verdictOf(h.result);
       append($recent, el('li', null, el('button', {
         type: 'button',
         class: 'recent-item',
@@ -271,18 +392,22 @@
   // ---------- relatório ----------
   function render(entry) {
     var r = entry.result;
-    var v = VERDICTS[r.verdict];
+    var v = verdictOf(r);
     var s = r.summary;
     $report.textContent = '';
 
-    var fromLine = s.from.address
-      ? (s.from.name ? '“' + s.from.name + '” <' + s.from.address + '>' : s.from.address)
-      : '(remetente ausente)';
+    var isFile = entry.mode === 'arquivo';
+    var fromLine = isFile
+      ? (r.qr.codes.length ? r.qr.codes.length + ' QR code' + (r.qr.codes.length > 1 ? 's' : '') + ' lido' + (r.qr.codes.length > 1 ? 's' : '') : 'nenhum QR code') +
+        (r.links.length ? ' · ' + r.links.length + ' link' + (r.links.length > 1 ? 's' : '') + ' para analisar' : ' · nenhum link')
+      : (s.from.address
+        ? (s.from.name ? '“' + s.from.name + '” <' + s.from.address + '>' : s.from.address)
+        : '(remetente ausente)');
 
     var head = el('div', { class: 'report-head' }, [
       el('div', { class: 'report-id' }, [
         el('h2', { class: 'report-title', text: v.title }),
-        el('p', { class: 'report-from' }, [el('span', { class: 'muted', text: 'De: ' }), fromLine]),
+        el('p', { class: 'report-from' }, [el('span', { class: 'muted', text: isFile ? 'Arquivo avulso: ' : 'De: ' }), fromLine]),
         el('p', { class: 'report-file' }, [
           el('span', { class: 'mono', translate: 'no', text: entry.name }),
           entry.parent ? el('span', { class: 'muted', text: ' · anexo de ' + entry.parent }) : null
@@ -290,8 +415,8 @@
       ]),
       el('div', { class: 'stamp stamp-' + v.cls }, el('div', { class: 'stamp-inner' }, [
         verdictIcon(r.verdict),
-        el('span', { text: v.label + ' · ' + r.score }),
-        el('span', { class: 'visually-hidden', text: ' de 100 pontos' })
+        el('span', { text: isFile ? v.label : v.label + ' · ' + r.score }),
+        isFile ? null : el('span', { class: 'visually-hidden', text: ' de 100 pontos' })
       ]))
     ]);
 
@@ -307,13 +432,15 @@
     // posição do marcador via CSSOM (permitido pela CSP, ao contrário de style="" no HTML)
     meter.querySelector('.meter-pin').style.left = r.score + '%';
 
-    append($report, [head, meter]);
+    append($report, isFile ? [head, el('p', { class: 'muted small', text: r.verdict === 'neutro'
+      ? 'O QR não leva a nenhum link, então não há destino para julgar.'
+      : 'Sem o e-mail em volta, o veredito vem do pior alerta dos links: um alerta alto dá Phishing, um médio dá Suspeito.' })] : [head, meter]);
 
     if (r.warnings && r.warnings.length) {
       append($report, el('div', { class: 'note' }, r.warnings.map(function (w) { return el('p', { text: w }); })));
     }
 
-    if (entry.msg.attachedMessages.length) {
+    if (entry.msg && entry.msg.attachedMessages.length) {
       append($report, el('div', { class: 'note note-blue' }, [
         el('p', null, [el('strong', { text: 'Este e-mail traz outro e-mail anexado. ' }),
           'Se for um relato de usuário, o suspeito provavelmente é o anexo.']),
@@ -327,6 +454,15 @@
       ]));
     }
 
+    if (r.pix && r.pix.length) append($report, pixBlock(r.pix));
+    if (!r.orgDomains.length && r.verdict !== 'phishing' && r.verdict !== 'neutro') {
+      append($report, el('p', { class: 'note note-blue small' }, [
+        el('strong', { text: 'Dica: ' }),
+        'cadastre os domínios da sua organização em “Domínios da sua organização”. Golpes e simulações costumam imitar o domínio da própria empresa (como ',
+        el('span', { class: 'mono', translate: 'no', text: 'empresa-rh.com.br' }),
+        '), e isso só é detectado quando o Farol sabe qual é o domínio verdadeiro.'
+      ]));
+    }
     if (r.techniques && r.techniques.length) append($report, attackSummary(r));
     append($report, summaryBlock(entry));
     append($report, tabs(entry));
@@ -335,7 +471,35 @@
     if (window.matchMedia('(max-width: 900px)').matches) $report.scrollIntoView({ block: 'start' });
   }
 
+  function pixBlock(list) {
+    return el('div', { class: 'pix' }, list.map(function (p) {
+      var rows = [
+        ['Recebedor', p.recebedor || '(não informado)'],
+        ['Cidade', p.cidade || '—'],
+        ['Valor', p.valor ? 'R$ ' + p.valor.replace('.', ',') : 'em aberto (você digita)'],
+        [p.dinamico ? 'Cobrança dinâmica (URL)' : 'Chave Pix', p.dinamico ? (p.url ? FarolAnalyzer.defang('https://' + p.url.replace(/^https?:\/\//, '')) : '—') : (p.chave || '—')]
+      ];
+      if (p.descricao) rows.push(['Descrição', p.descricao]);
+      return el('div', { class: 'pix-item' }, [
+        el('p', { class: 'pix-title' }, [el('strong', { text: 'Este QR é uma cobrança Pix. ' }), 'Confira se o recebedor é mesmo quem você espera antes de pagar: o Farol não consegue saber de quem é a conta.']),
+        el('dl', { class: 'summary pix-rows' }, rows.map(function (r) {
+          return el('div', { class: 'summary-row' }, [el('dt', { text: r[0] }), el('dd', { class: /Chave|URL/.test(r[0]) ? 'mono' : '', text: r[1] })]);
+        }))
+      ]);
+    }));
+  }
+
   function summaryBlock(entry) {
+    if (entry.mode === 'arquivo') {
+      var rr = entry.result;
+      var rowsF = rr.qr.codes.map(function (c, i) {
+        return ['QR ' + (i + 1) + ' · ' + c.origin, c.data.length > 300 ? c.data.slice(0, 299) + '…' : (/^https?:/i.test(c.data) ? FarolAnalyzer.defang(c.data) : c.data)];
+      });
+      rowsF.push(['SHA-256 do arquivo', entry.fileHash || 'indisponível neste navegador']);
+      return el('dl', { class: 'summary' }, rowsF.map(function (r) {
+        return el('div', { class: 'summary-row summary-wide' }, [el('dt', { text: r[0] }), el('dd', { class: 'mono', translate: 'no', text: r[1] })]);
+      }));
+    }
     var s = entry.result.summary;
     var rows = [
       ['Assunto', s.subject || '(sem assunto)'],
@@ -356,7 +520,12 @@
   function tabs(entry) {
     var r = entry.result;
     var counted = r.indicators.filter(function (i) { return i.level !== 'ok' && i.level !== 'info'; }).length;
-    var defs = [
+    var defs = entry.mode === 'arquivo' ? [
+      { id: 'ind', label: 'Indicadores', count: counted, build: function () { return indicatorsTable(r); } },
+      { id: 'links', label: 'Links', count: r.links.length, build: function () { return linksTable(r); } },
+      { id: 'kql', label: 'KQL', count: (r.kql || []).length, build: function () { return kqlView(r); } },
+      { id: 'corpo', label: 'Conteúdo', count: null, build: function () { return el('pre', { class: 'raw raw-wrap', translate: 'no', text: r.bodyText || '(vazio)' }); } }
+    ] : [
       { id: 'ind', label: 'Indicadores', count: counted, build: function () { return indicatorsTable(r); } },
       { id: 'rota', label: 'Rota', count: r.route ? r.route.hops.length : 0, build: function () { return routeView(r); } },
       { id: 'links', label: 'Links', count: r.links.length, build: function () { return linksTable(r); } },
@@ -422,7 +591,7 @@
   }
 
   function indicatorsTable(r) {
-    if (!r.indicators.length) return el('p', { class: 'muted pad', text: 'Nenhum indicador encontrado.' });
+    if (!r.indicators.length) return el('p', { class: 'muted pad', text: r.mode === 'arquivo' ? 'Nenhum alerta nos links lidos. Isso não garante que o destino seja seguro: confira o endereço antes de abrir.' : 'Nenhum indicador encontrado.' });
     return table('tbl-ind', ['Nível', 'Indicador', 'Evidência no e-mail', 'Pontos'], ['lvl', 'ind', 'ev', 'pts'],
       r.indicators.map(function (i) {
         return el('tr', { class: i.level === 'ok' ? 'is-ok' : '' }, [

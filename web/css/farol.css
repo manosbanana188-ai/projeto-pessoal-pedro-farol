@@ -476,3 +476,27 @@ section.wrap:has(.checklist), section.wrap:has(.faq) { padding-top: clamp(48px, 
 .soc-code pre { margin: 0; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; color: #DCE3EA; }
 .soc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .soc-code .mitre-chip { background: transparent; color: var(--papel); border-color: #4A5866; }
+
+/* ---------- domínios da organização ---------- */
+.org summary, .paste summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 8px 0; min-height: 44px; display: list-item; }
+.org-count { font-weight: 400; color: var(--grafite); }
+.org[open] { display: flex; flex-direction: column; gap: 10px; }
+.org input {
+  width: 100%; min-height: 44px; padding: 8px 10px; font-family: var(--mono); font-size: 14px;
+  background: var(--papel-claro); border: 1px solid var(--tinta); border-radius: 0;
+}
+.org-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+/* ---------- arquivo avulso e Pix ---------- */
+.summary-wide { grid-column: 1 / -1; }
+.pix { display: flex; flex-direction: column; gap: 14px; }
+.pix-item { padding: 14px 16px; border: 1px solid var(--tinta); background: var(--terra); display: flex; flex-direction: column; gap: 6px; }
+.pix-title { font-size: 14px; }
+.pix-rows { border-top-color: var(--tinta-2); }
+.pix-rows .summary-row { border-bottom-color: rgba(22, 33, 43, 0.18); }
+.paste-hint kbd { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border: 1px solid var(--linha); background: var(--papel-claro); }
+.drop-title { max-width: 16em; }
+
+.stamp-neutro { border-color: var(--tinta); }
+.stamp-neutro .stamp-inner { background: var(--papel); color: var(--tinta); }
+.tag-neutro { background: var(--papel); color: var(--tinta); box-shadow: inset 0 0 0 1px var(--tinta); }

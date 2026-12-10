@@ -57,3 +57,25 @@ test('rota: e-mail legítimo não tem horário fora de ordem', () => {
   assert.equal(r.outOfOrder, '');
   assert.equal(r.origin, null); // só rede interna
 });
+
+test('domínios da organização: imitação do domínio da empresa vira phishing', async () => {
+  const { eml, analisar } = await import('./setup.mjs');
+  const e = eml([
+    'Return-Path: <bounce@prd224.envio-exemplo.net>',
+    'Authentication-Results: mx; spf=pass smtp.mailfrom=prd224.envio-exemplo.net; dkim=pass header.d=rd-saude.com.br; dmarc=none',
+    'From: RD Saúde <informacao@rd-saude.com.br>',
+    'Subject: Cuide da sua pele: avaliação rápida de risco',
+    'Message-ID: <x@envio-exemplo.net>',
+    'Content-Type: text/html; charset=utf-8', '',
+    '<a href="https://cuidado.rd-saude.com.br/avaliacao">Começar</a>'
+  ].join('\n'));
+  const sem = analisar(e).result;
+  const com = analisar(e, { orgDomains: ['https://www.rdsaude.com.br/'] }).result;
+  assert.equal(sem.verdict, 'seguro');
+  assert.equal(com.verdict, 'phishing');
+  assert.ok(com.indicators.some((i) => i.id === 'from-lookalike' && /sua organização/.test(i.title)));
+  assert.ok(com.indicators.some((i) => i.id === 'link-brand'));
+  // o domínio verdadeiro continua limpo
+  const real = analisar(eml('From: a@rdsaude.com.br\nSubject: x\n\n<a href="https://www.rdsaude.com.br">site</a>'), { orgDomains: ['rdsaude.com.br'] }).result;
+  assert.ok(!real.indicators.some((i) => i.id === 'from-lookalike' || i.id === 'link-brand'));
+});

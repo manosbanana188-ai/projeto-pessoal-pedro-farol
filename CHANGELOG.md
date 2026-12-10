@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 — 2026-12-10
+- **Imagem com QR code ou PDF direto na análise**: além do .eml, a página aceita PNG, JPG, WebP, GIF e PDF, e dá para colar um print com Ctrl+V. O Farol lê os QR codes e os links e analisa os destinos. Sem o e-mail em volta, o veredito vem do pior alerta (alto = Phishing, médio = Suspeito).
+- **Pix**: quando o QR é uma cobrança Pix (BR Code), o relatório mostra recebedor, cidade, valor, chave ou URL da cobrança dinâmica. A URL também é analisada.
+- **Mais marcas**: Banco Inter, C6, PicPay, PagBank, Sicredi, Sicoob, Magalu, Americanas, Casas Bahia, Shopee, iFood, Drogasil/Droga Raia, Detran, INSS, Vivo, Claro e Sem Parar.
+- **Sites populares** (lista top-sites, MIT, baseada no Moz Top 500): domínios que imitam um desses sites com hífen a mais, troca de caracteres ou erro de digitação passam a ser acusados.
+
+## 1.2.0 — 2026-12-10
+- **Domínios da organização**: na página de análise você cadastra os domínios da sua empresa (e de clientes). O Farol passa a acusar domínios que os imitam no remetente (+50), no Reply-To e nos links (+30), como `rd-saude.com.br` imitando `rdsaude.com.br`. A lista fica salva só no navegador.
+- Quando nenhum domínio está cadastrado e o veredito não é Phishing, o relatório mostra uma dica para cadastrá-los.
+- Motivo: uma simulação de phishing com SPF e DKIM válidos, imitando o domínio do cliente, saía como Seguro (9/100).
+
 ## 1.1.0 — 2026-12-10
 
 ### Novidades

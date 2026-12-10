@@ -182,5 +182,41 @@
     });
   }
 
-  global.FarolQR = { scan: scan };
+  // ---------- Pix (BR Code / copia e cola) ----------
+  function tlv(str) {
+    var out = {};
+    var i = 0;
+    while (i + 4 <= str.length) {
+      var id = str.substr(i, 2);
+      var len = parseInt(str.substr(i + 2, 2), 10);
+      if (isNaN(len) || i + 4 + len > str.length) break;
+      out[id] = str.substr(i + 4, len);
+      i += 4 + len;
+    }
+    return out;
+  }
+
+  function parsePix(text) {
+    var t = (text || '').trim();
+    if (!/^000201/.test(t) || !/br\.gov\.bcb\.pix/i.test(t)) return null;
+    var top = tlv(t);
+    var acc = null;
+    for (var id = 26; id <= 51; id++) {
+      var v = top[String(id)];
+      if (v && /br\.gov\.bcb\.pix/i.test(v)) { acc = tlv(v); break; }
+    }
+    var extra = top['62'] ? tlv(top['62']) : {};
+    return {
+      recebedor: top['59'] || '',
+      cidade: top['60'] || '',
+      valor: top['54'] || '',
+      chave: acc ? (acc['01'] || '') : '',
+      descricao: acc ? (acc['02'] || '') : '',
+      url: acc && acc['25'] ? acc['25'] : '',
+      txid: extra['05'] || '',
+      dinamico: top['01'] === '12' || !!(acc && acc['25'])
+    };
+  }
+
+  global.FarolQR = { scan: scan, parsePix: parsePix };
 })(typeof window !== 'undefined' ? window : globalThis);

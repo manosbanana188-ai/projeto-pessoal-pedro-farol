@@ -23,7 +23,7 @@ O arquivo analisado é **hostil por definição**. Ele pode trazer HTML com scri
 | 6 | Nome de arquivo enganoso (RLO, `fatura‮fdp.exe`) | Caracteres de controle bidirecional são trocados por `[U+202E]` na tela e geram alerta. | `analyzer.js` |
 | 7 | Travamento por entrada gigante ou malformada (DoS) | Limite de 15 MB por arquivo, 300 partes MIME, 8 níveis de aninhamento, 1.500 cabeçalhos, 2 MB de texto por tipo, 500 links e 2.000 caracteres no parser de endereço. As regex não têm quantificadores aninhados (sem ReDoS). Erros de parsing caem num aviso, não numa tela quebrada. | `parser.js` (`LIMITS`), `analyzer.js` |
 | 8 | Charset inválido derrubar o parser | `TextDecoder` com `fatal: false` e fallback para UTF-8. | `decodeBytes()` |
-| 9 | Privacidade: e-mail sensível guardado | Nada vai para `localStorage`, IndexedDB, cookies ou servidor. O histórico fica em memória e some ao fechar a aba. | `app.js` |
+| 9 | Privacidade: e-mail sensível guardado | Nenhum conteúdo de e-mail vai para `localStorage`, IndexedDB, cookies ou servidor. O histórico fica em memória e some ao fechar a aba. A única coisa salva no navegador é a lista de domínios da organização que você mesmo cadastra. | `app.js` |
 | 10 | Cadeia de suprimentos (CDN comprometida) | Zero dependências externas. Fontes (SIL OFL) e todo o JS são servidos do próprio domínio. | `fonts/` |
 | 11 | Clickjacking | `frame-ancestors 'none'` e `X-Frame-Options: DENY` nos cabeçalhos HTTP. | `_headers`, `vercel.json`, `hospedagem/` |
 | 12 | Downgrade/MITM | HSTS e redirecionamento para HTTPS (Apache/nginx). | `hospedagem/` |
@@ -33,7 +33,7 @@ O arquivo analisado é **hostil por definição**. Ele pode trazer HTML com scri
 | 16 | Nome de download com caracteres perigosos | O nome do relatório exportado é saneado (`[a-zA-Z0-9_-]`, até 60 caracteres). | `baseName()` |
 | 17 | Extensão com poder demais | Manifest V3 **sem nenhuma permissão**: não lê abas, páginas, e-mails nem histórico. Sem content scripts e sem host permissions. CSP da extensão: `script-src 'self'; object-src 'none'`. | `extensao-chrome/manifest.json` |
 | 18 | PDF malicioso explorando o leitor | PDF.js (versão atual, sem CDN) roda num **worker** separado, com `isEvalSupported: false`, sem fontes embutidas (`disableFontFace`), sem XFA, sem WebAssembly e sem o sandbox de scripts do PDF. Lê no máximo 4 PDFs e 5 páginas por PDF, com tempo limite. A CSP impede que o PDF.js faça qualquer conexão externa. | `js/qr.js` |
-| 19 | Imagem maliciosa (QR) | A imagem é decodificada pelo próprio navegador (`createImageBitmap`) e lida como pixels pelo jsQR. Há limite de 24 imagens, 8 MB por imagem e 1.800 px por lado. A URL extraída do QR passa pelas mesmas regras dos links e aparece desarmada. | `js/qr.js` |
+| 19 | Imagem maliciosa (QR), inclusive enviada ou colada direto | A imagem é decodificada pelo próprio navegador (`createImageBitmap`) e lida como pixels pelo jsQR. Há limite de 24 imagens, 8 MB por imagem e 1.800 px por lado. A URL extraída do QR passa pelas mesmas regras dos links e aparece desarmada. | `js/qr.js` |
 | 20 | Injeção na consulta KQL | Todo valor vindo do e-mail (assunto, endereços, domínios, URLs, hashes) vira literal de string KQL com escape de `\`, `"` e quebras de linha. Um assunto como `oi" or 1==1 //` continua sendo só texto. Hashes são validados como hexadecimais de 64 caracteres. Há teste automatizado para isso. | `js/kql.js`, `tests/regras.test.mjs` |
 | 21 | Vazamento por consulta de reputação | O país do IP vem de uma base local (DB-IP Lite, CC BY 4.0), sem nenhuma API externa. Os links para o MITRE ATT&CK são links comuns, com `rel="noopener noreferrer"` e `Referrer-Policy: no-referrer`. | `js/route.js`, `data/` |
 | 22 | Cabeçalho Received forjado | A rota marca saltos com horário fora de ordem e explica que os cabeçalhos abaixo do seu servidor podem ser forjados. A "origem" é o primeiro IP público, uma pista e não uma prova. | `js/route.js` |
@@ -54,7 +54,7 @@ O arquivo analisado é **hostil por definição**. Ele pode trazer HTML com scri
 
 ## Riscos residuais (o que o app NÃO resolve)
 
-- **Falso negativo**: um golpe com domínio próprio, SPF/DKIM/DMARC válidos, sem links ou com links "limpos" e texto neutro pode sair como Seguro. É triagem heurística, não sandbox.
+- **Falso negativo**: um golpe com domínio próprio, SPF/DKIM/DMARC válidos, sem links ou com links "limpos" e texto neutro pode sair como Seguro. É triagem heurística, não sandbox. Quando o golpe imita o domínio da própria organização (caso comum em simulações), cadastrar os domínios da organização resolve: o Farol passa a acusar a imitação.
 - **Falso positivo**: newsletters e boletos legítimos podem pontuar como Suspeito (Return-Path de plataforma de envio, palavras como "fatura").
 - **Cabeçalhos forjáveis**: o `Authentication-Results` mais alto é o confiável, já que foi o seu servidor que adicionou. Num .eml montado à mão, ele pode ser inventado.
 - **País por IP é aproximado**: a base gratuita erra em parte dos IPs e é atualizada todo mês. O país é contexto, não pontua.

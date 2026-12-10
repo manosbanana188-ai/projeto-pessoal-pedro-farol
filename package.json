@@ -1,6 +1,6 @@
 {
   "name": "farol",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Triagem de e-mails reportados como phishing, 100% no navegador.",
   "license": "MIT",

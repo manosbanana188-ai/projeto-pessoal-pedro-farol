@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; manifest-src 'self'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#F1ECE2">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Envie o .eml e receba o veredito com as evidências. Tudo roda no seu navegador.">
+<title>Analisar e-mail — Farol</title>
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/farol.css">
+</head>
+<body>
+<a class="skip" href="#conteudo">Pular para o conteúdo</a>
+
+<header class="topbar">
+  <a class="brand" href="index.html" aria-label="Farol, página inicial">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+      <path class="mark-flare" d="M0 0 C -3 -8, -8 -14, -8 -22 A 8 8 0 0 1 8 -22 C 8 -14, 3 -8, 0 0 Z" transform="translate(27 37.5) rotate(35)"></path>
+      <circle class="mark-dot" cx="23" cy="44" r="6"></circle>
+    </svg>
+    <span class="wordmark" translate="no">FAROL</span>
+  </a>
+  <nav class="topnav" aria-label="Principal">
+    <a class="nav-home" href="index.html">Início</a>
+    <a href="como-funciona.html">Como funciona</a>
+    <a class="btn btn-ink btn-nav" href="analisar.html" aria-current="page">Analisar</a>
+  </nav>
+</header>
+
+<main id="conteudo" class="layout layout-tool">
+  <h1 class="visually-hidden">Analisar e-mail</h1>
+  <aside class="intake">
+    <label class="drop" id="drop" for="file">
+      <svg viewBox="0 0 24 24" class="drop-icon" aria-hidden="true"><rect x="3" y="5" width="18" height="14"></rect><path d="M3 6l9 7 9-7"></path></svg>
+      <span class="drop-title">Arraste o .eml aqui</span>
+      <span class="drop-sub">ou clique para escolher. Também aceita imagem com QR code ou PDF. Até 15&nbsp;MB.</span>
+      <input id="file" name="eml" type="file" accept=".eml,message/rfc822,.txt,image/*,.pdf,application/pdf" class="visually-hidden">
+    </label>
+
+    <div class="samples">
+      <p class="muted small paste-hint">Recebeu um QR code fora do e-mail? Tire um print e cole aqui com <kbd>Ctrl</kbd>+<kbd>V</kbd>.</p>
+      <p class="samples-label" id="samples-label">Sem um .eml à mão? Teste com um exemplo:</p>
+      <div class="sample-list" id="samples" role="group" aria-labelledby="samples-label"></div>
+    </div>
+
+    <details class="org" id="org-box">
+      <summary>Domínios da sua organização <span class="org-count" id="org-count"></span></summary>
+      <p class="muted small">O Farol passa a acusar domínios que imitam os seus, como <span class="mono" translate="no">rd-saude.com.br</span> imitando <span class="mono" translate="no">rdsaude.com.br</span>. A lista fica salva só neste navegador.</p>
+      <label for="org-input" class="visually-hidden">Domínios da organização, separados por vírgula</label>
+      <input id="org-input" name="dominios" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="empresa.com.br, cliente.com.br…">
+      <div class="org-actions">
+        <button type="button" id="org-save" class="btn btn-ink btn-sm">Salvar domínios</button>
+        <span class="muted small" id="org-status" role="status"></span>
+      </div>
+    </details>
+
+    <details class="paste">
+      <summary>Colar o código-fonte do e-mail</summary>
+      <label for="source" class="visually-hidden">Código-fonte do e-mail</label>
+      <textarea id="source" name="codigo-fonte" rows="8" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="source-hint" placeholder="Return-Path: &lt;…&gt;&#10;Received: from …&#10;From: …"></textarea>
+      <p id="source-hint" class="muted small">No Gmail: ⋮ › Mostrar original. No Outlook web: menu … › Exibir › fonte da mensagem.</p>
+      <button type="button" id="analyzeSource" class="btn btn-ink">Analisar texto colado</button>
+    </details>
+
+    <p class="privacy">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8"></rect><path d="M7 9V6.5a3 3 0 0 1 6 0V9"></path></svg>
+      <span>O e-mail é lido só no seu navegador. Nada dele é enviado, salvo ou aberto: links não são clicáveis e anexos nunca são executados.</span>
+    </p>
+
+    <section class="recent" aria-labelledby="recent-title">
+      <h2 id="recent-title" class="side-title">Últimas análises</h2>
+      <ul id="recent" class="recent-list"></ul>
+      <p id="recent-empty" class="muted small">Nenhuma ainda. O histórico some quando você fecha a aba.</p>
+    </section>
+  </aside>
+
+  <section id="report" class="report" aria-live="polite" tabindex="-1">
+    <div class="empty">
+      <div class="neatline neatline-sm"><svg viewBox="0 0 320 200" class="empty-chart" aria-hidden="true">
+        <path class="e-shallow" d="M320 0 L210 0 C 195 40, 230 80, 205 120 C 185 150, 200 175, 215 200 L320 200 Z"></path>
+        <path class="e-contour dashed" d="M165 0 C 150 40, 185 80, 160 120 C 140 150, 155 175, 170 200"></path>
+        <path class="e-contour" d="M120 0 C 105 40, 140 80, 115 120 C 95 150, 110 175, 125 200"></path>
+        <path class="e-land" d="M320 0 L255 0 C 240 40, 275 80, 250 120 C 230 150, 245 175, 260 200 L320 200 Z"></path>
+        <defs><radialGradient id="glow-empty"><stop offset="0" stop-color="#E2509A" stop-opacity=".55"></stop><stop offset="1" stop-color="#E2509A" stop-opacity="0"></stop></radialGradient></defs>
+        <g class="light" transform="translate(240 112) scale(-1.4 1.4) translate(-32 -31)">
+          <circle class="light-glow" fill="url(#glow-empty)" cx="34" cy="26" r="26"></circle>
+          <path class="mark-flare light-flare" d="M0 0 C -3 -8, -8 -14, -8 -22 A 8 8 0 0 1 8 -22 C 8 -14, 3 -8, 0 0 Z" transform="translate(27 37.5) rotate(35)"></path>
+          <circle class="mark-dot" cx="23" cy="44" r="6"></circle>
+        </g>
+        <text x="40" y="60" class="e-sound">24</text><text x="80" y="140" class="e-sound">31</text><text x="30" y="180" class="e-sound">38</text>
+      </svg></div>
+      <h2 class="empty-title">Mande o e-mail. O Farol diz se é isca.</h2>
+      <p class="muted">Envie o arquivo <span class="mono">.eml</span> do e-mail reportado. O relatório mostra o veredito, a pontuação e o trecho exato que sustenta cada indicador.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-brand">
+    <span class="mono" translate="no">FAROL · Fl(3) 10s</span>
+    <span class="muted">Projeto de estudo · triagem de e-mails reportados como phishing</span>
+  </div>
+  <nav class="foot-nav" aria-label="Rodapé">
+    <a href="index.html">Início</a>
+    <a href="analisar.html">Analisar</a>
+    <a href="como-funciona.html">Como funciona</a>
+  </nav>
+</footer>
+
+<script src="js/amostras.js"></script>
+<script src="js/sites.js"></script>
+<script src="js/parser.js"></script>
+<script src="js/mitre.js"></script>
+<script src="js/route.js"></script>
+<script src="js/analyzer.js"></script>
+<script src="js/kql.js"></script>
+<script src="vendor/jsqr/jsQR.js"></script>
+<script src="js/qr.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
