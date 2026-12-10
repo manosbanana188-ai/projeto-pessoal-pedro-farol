@@ -67,9 +67,14 @@
       <button type="button" id="analyzeSource" class="btn btn-ink">Analisar texto colado</button>
     </details>
 
+    <div class="online-opt" id="online-opt" hidden>
+      <label class="flt-check online-check" for="online-toggle"><input type="checkbox" id="online-toggle"> <strong>Consultar a internet automaticamente</strong></label>
+      <p class="muted small" id="online-desc">Depois da análise local, o Farol consulta idade e titular do domínio, certificados, DNS, hospedagem, popularidade e reputação. Só domínios, links e o IP de origem são enviados, nunca o conteúdo do e-mail.</p>
+    </div>
+
     <p class="privacy">
       <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="9" width="12" height="8"></rect><path d="M7 9V6.5a3 3 0 0 1 6 0V9"></path></svg>
-      <span>O e-mail é lido só no seu navegador. Nada dele é enviado, salvo ou aberto: links não são clicáveis e anexos nunca são executados.</span>
+      <span id="privacy-text">O e-mail é lido só no seu navegador. Nada dele é enviado, salvo ou aberto: links não são clicáveis e anexos nunca são executados.</span>
     </p>
 
     <section class="recent" aria-labelledby="recent-title">
@@ -121,6 +126,7 @@
 <script src="js/kql.js"></script>
 <script src="vendor/jsqr/jsQR.js"></script>
 <script src="js/qr.js"></script>
+<script src="js/online.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
