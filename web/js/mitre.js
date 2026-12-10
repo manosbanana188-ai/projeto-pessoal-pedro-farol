@@ -18,6 +18,7 @@
     'T1672': 'Email Spoofing',
     'T1583.001': 'Acquire Infrastructure: Domains',
     'T1608.005': 'Stage Capabilities: Link Target',
+    'T1588.004': 'Obtain Capabilities: Digital Certificates',
     'T1036.002': 'Masquerading: Right-to-Left Override',
     'T1036.007': 'Masquerading: Double File Extension',
     'T1027.006': 'Obfuscated Files or Information: HTML Smuggling'
@@ -46,6 +47,19 @@
     'link-brand': LINK.concat('T1583.001'),
     'link-freehost': LINK.concat('T1608.005'),
     'qr-link': LINK,
+    'link-gov': LINK.concat('T1583.001', 'T1656'),
+    'from-gov': ['T1656', 'T1583.001'],
+    'link-bait-domain': LINK.concat('T1583.001'),
+    'link-path-login': ['T1598.003'],
+    'link-redirect': LINK,
+    'link-port': LINK,
+    'net-new-domain': ['T1583.001'],
+    'net-young-domain': ['T1583.001'],
+    'net-new-cert': ['T1588.004'],
+    'net-gsb': LINK,
+    'net-vt': LINK,
+    'net-urlhaus': ['T1566.002', 'T1204.002'],
+    'net-urlscan': LINK,
     'html-form': ['T1598'],
     'html-password': ['T1598'],
     'html-refresh': LINK,
@@ -70,7 +84,7 @@
 
   // A severidade "ok" (SPF aprovado etc.) nunca recebe técnica.
   function forIndicator(indicatorId) {
-    return (MAP[indicatorId] || []).map(info);
+    return (MAP[String(indicatorId).split(':')[0]] || []).map(info);
   }
 
   global.FarolMitre = { forIndicator: forIndicator, info: info, TECHNIQUES: T, MAP: MAP };

@@ -19,6 +19,7 @@ O Farol recebe o arquivo `.eml` de um e-mail reportado e devolve um **veredito**
 | **Triagem** | Mais de 50 verificações, com imitação de marcas brasileiras, dos sites mais populares e **dos domínios da sua organização**: SPF/DKIM/DMARC, domínios que imitam marcas (`micros0ft`, `gooogle`), nome de exibição falso, Reply-To desviado, links que mentem o destino, formulários de senha, anexos perigosos, extensão dupla, RLO, linguagem de pressão. |
 | **Quishing** | Lê QR codes em imagens do corpo, imagens anexadas e páginas de PDF, e analisa o link escondido. Também aceita **só a imagem do QR, um print colado com Ctrl+V ou um PDF solto**, e reconhece cobranças **Pix** (recebedor, valor, chave). |
 | **Rota do e-mail** | Cada servidor dos cabeçalhos `Received`, com IP, país (base local), protocolo, tempo entre saltos e alerta de horário fora de ordem. |
+| **Consulta online** (opcional) | Depois da análise local, uma tela de contagem enquanto o Farol consulta idade e titular do domínio (RDAP/Registro.br), certificados (crt.sh), DNS, hospedagem, popularidade (Tranco) e reputação (Safe Browsing, VirusTotal, URLhaus). urlscan.io sob demanda. Só domínios, links e IP de origem saem do navegador. |
 | **MITRE ATT&CK** | Cada indicador aponta a técnica: T1566.002, T1656, T1036.007, T1672… |
 | **Caça (KQL)** | Consultas prontas para Microsoft Defender XDR e Sentinel: quem mais recebeu, quem clicou, outros e-mails com os mesmos links, onde o anexo apareceu. |
 | **Triagem em lote** | Vários `.eml` ou um `.mbox` de uma vez (até 300): tabela com veredito, links sem HTTPS, domínios externos e alertas, com filtros, busca e exportação CSV. Cada relatório também traz o **Raio-X dos links**. |
@@ -67,6 +68,24 @@ Também dá para abrir `web/index.html` direto no navegador. Nesse modo, a leitu
 - **Vercel:** importe o repositório e defina *Root Directory* = `web`. O `vercel.json` aplica os cabeçalhos.
 - **Hospedagem compartilhada:** copie `hospedagem/.htaccess` para `web/` e envie o conteúdo para `public_html/`.
 - **nginx:** use `hospedagem/nginx.conf`.
+
+## Consulta online (Vercel ou Cloudflare)
+
+A consulta online usa uma função do próprio site (`web/api/` na Vercel, `functions/api/` na Cloudflare Pages). Ela já funciona sem configurar nada com as fontes abertas: Registro.br/RDAP, crt.sh, DNS, hospedagem e Tranco. As fontes de reputação precisam de chave, e todas têm plano gratuito:
+
+| Variável de ambiente | Serviço | Onde conseguir |
+|---|---|---|
+| `VT_API_KEY` | VirusTotal | Crie conta em virustotal.com › seu perfil › API key (gratuito: 4 consultas/min) |
+| `GSB_API_KEY` | Google Safe Browsing | Google Cloud Console › ative a *Safe Browsing API* › Credenciais › Chave de API (uso não comercial) |
+| `URLHAUS_AUTH_KEY` | URLhaus (abuse.ch) | auth.abuse.ch › conta gratuita › Auth-Key |
+| `URLSCAN_API_KEY` | urlscan.io | urlscan.io › conta gratuita › Settings › API |
+| `ALLOWED_ORIGINS` (opcional) | — | Outros endereços autorizados a usar a função, separados por vírgula (ex.: seu domínio próprio) |
+
+**Na Vercel:** *Project › Settings › Environment Variables*, adicione as chaves e faça *Redeploy*. **Na Cloudflare Pages:** *Settings › Variables and Secrets*, e mantenha a pasta `functions/` na raiz do repositório.
+
+Fontes sem chave aparecem como "sem chave configurada" e simplesmente não entram na análise. Na extensão e no HTML aberto direto do computador não existe a função, então a consulta online fica desligada e o Farol funciona só com o que está no e-mail.
+
+Para testar localmente: `npm run serve` (consultas reais) ou `npm run serve:simulado` (respostas simuladas, sem internet).
 
 ## Extensão do Chrome
 

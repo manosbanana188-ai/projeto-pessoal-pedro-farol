@@ -309,6 +309,7 @@
 
   // oficial = domínio da marca que não seja um webmail aberto a qualquer pessoa (ex.: "Microsoft" via hotmail.com não conta)
   function lookalike(host) {
+    if (host && (endsWithDomain(String(host).toLowerCase(), 'b.br') || govOfficial(String(host).toLowerCase()))) return null;
     return brandLookalike(host) || siteLookalike(host);
   }
 
@@ -371,12 +372,132 @@
     return links;
   }
 
-  function analyzeLink(link) {
+  // ---------- vocabulário de links ----------
+  var GOV_OFFICIAL = ['gov.br', 'jus.br', 'leg.br', 'mp.br', 'mil.br', 'def.br', 'tc.br'];
+  var GOV_STRONG = ['receitafederal', 'inss', 'fgts', 'detran', 'cnpj', 'simei', 'dasn', 'irpf', 'governo',
+    'sefaz', 'pasep', 'empreendedor', 'simplesnacional', 'prefeitura', 'tribunal', 'ministerio', 'previdencia',
+    'bolsafamilia', 'cadunico', 'restituicao', 'denatran', 'senatran', 'poupatempo', 'esocial', 'cnhdigital'];
+  // curtos ou ambíguos: só contam como palavra inteira e junto de uma palavra de contexto
+  var GOV_SHORT = ['mei', 'cpf', 'cnh', 'gov', 'ipva', 'iptu', 'dpvat', 'enem', 'receita', 'auxilio'];
+  var GOV_CONTEXT = ['declarar', 'declaracao', 'nacional', 'central', 'portal', 'oficial', 'consulta', 'consultar',
+    'regulariza', 'regularizar', 'regularizacao', 'emitir', 'emissao', 'guia', 'boleto', 'pendencia', 'pendencias',
+    'servico', 'servicos', 'cadastro', 'atualiza', 'atualizar', 'federal', 'debito', 'debitos', 'multa', 'multas'];
+  var GOV_FILLER = ['meu', 'minha', 'seu', 'sua', 'do', 'da', 'de', 'online', 'digital', 'br', 'brasil', 'app', 'www'];
+  var BAIT_DOMAIN = ['login', 'signin', 'logon', 'verify', 'verifica', 'verificacao', 'secure', 'account', 'conta',
+    'acesso', 'atualiza', 'atualizacao', 'atualizar', 'confirma', 'confirmar', 'validacao', 'validar', 'valida',
+    'suporte', 'support', 'desbloqueio', 'desbloquear', 'premio', 'premiado', 'regulariza', 'regularizar', 'pendencia',
+    'bloqueio', 'recuperar', 'recupera', 'senha', 'password', 'token', 'wallet', 'carteira', 'bonus', 'resgate',
+    'resgatar', 'segundavia', 'cobranca', 'fatura', 'reembolso', 'sorteio', 'brinde', 'ganhador', 'promocao'];
+  var PATH_LOGIN = /(^|[\/_.-])(login|signin|sign-in|logon|log-in|verify|verificar|verificacao|validar|validacao|account|conta|senha|password|passwd|wp-login|wp-admin|webscr|cmd=_login|auth|sso|update|atualizar|atualizacao|confirmar|desbloquear|resgatar)([\/_.?=-]|$)/i;
+  var TRACK_HOST = /^(click|clicks|links?|track|trk|email|e|go|r|l|t|ct|url\d*|emails?)\./i;
+  var TRACK_PATH = /^\/(click|c|ls\/click|track|tracking|r|redirect|out|wf\/click|ss\/c)\b/i;
+  var ESP = ['mailerweb.com.br', 'sendgrid.net', 'list-manage.com', 'mailchimp.com', 'rdstation.com.br', 'rdstation.com',
+    'mktoweb.com', 'hubspotlinks.com', 'hs-sites.com', 'exct.net', 'exacttarget.com', 'mandrillapp.com', 'mailgun.org',
+    'sparkpostmail.com', 'sendinblue.com', 'brevo.com', 'sendibt3.com', 'beenvia.net', 'constantcontact.com', 'awstrack.me',
+    'createsend.com', 'cmail19.com', 'mlsend.com', 'egoiapp.com', 'dinamize.com', 'emktsender.net', 'mailee.me', 'akna.com.br'];
+  var REDIRECT_PARAMS = /^(url|u|redirect|redirect_uri|redirect_url|redir|target|dest|destination|next|continue|goto|to|link|out|r|q|returnurl|return|ref)$/i;
+
+  function govOfficial(host) {
+    return GOV_OFFICIAL.some(function (d) { return endsWithDomain(host, d); });
+  }
+
+  function hostWords(host) {
+    var reg = registrable(host);
+    var sub = host.slice(0, host.length - reg.length).replace(/\.$/, '');
+    return norm(mainLabel(reg) + ' ' + sub.replace(/\./g, ' ')).replace(/[^a-z0-9 ]+/g, '');
+  }
+
+  // Domínio com cara de serviço público que não está em gov.br
+  function govLookalike(host) {
+    if (!host || isIp(host) || govOfficial(host)) return null;
+    var reg = registrable(host);
+    var sub = host.slice(0, host.length - reg.length).replace(/\.$/, '');
+    var parts = norm(mainLabel(reg) + '.' + sub).split(/[.\-_]+/).filter(Boolean);
+    var squashed = parts.join('');
+    var strong = GOV_STRONG.filter(function (k) { return squashed.indexOf(k) !== -1; });
+    var ctx = GOV_CONTEXT.filter(function (k) { return squashed.indexOf(k) !== -1; });
+    ctx = ctx.filter(function (k) { return !ctx.some(function (o) { return o !== k && o.indexOf(k) !== -1; }); });
+    var short = [];
+    var strip = GOV_CONTEXT.concat(GOV_FILLER).sort(function (x, y) { return y.length - x.length; });
+    parts.forEach(function (p) {
+      var rest = p;
+      strip.forEach(function (w) { rest = rest.split(w).join(' '); });
+      rest.split(' ').filter(Boolean).forEach(function (frag) {
+        if (GOV_SHORT.indexOf(frag) !== -1 && short.indexOf(frag) === -1) short.push(frag);
+      });
+    });
+    if (strong.length) return strong.concat(short, ctx).slice(0, 4);
+    if (short.length && ctx.length) return short.concat(ctx).slice(0, 4);
+    return null;
+  }
+
+  function baitWords(host) {
+    var squashed = hostWords(host).replace(/ /g, '');
+    return BAIT_DOMAIN.filter(function (k) { return squashed.indexOf(k) !== -1; }).slice(0, 3);
+  }
+
+  function isOfficialHost(host) {
+    if (endsWithDomain(host, 'b.br')) return true; // categoria do Registro.br exclusiva de bancos
+    var BR = allBrands();
+    for (var i = 0; i < BR.length; i++) if (inList(host, BR[i].domains) && !inList(host, FREEMAIL)) return true;
+    return govOfficial(host);
+  }
+
+  function safeB64(s) {
+    var t = s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+    if (t.length < 12 || t.length > 4000 || /[^A-Za-z0-9+/]/.test(t)) return '';
+    while (t.length % 4) t += '=';
+    try {
+      var bin = atob(t);
+      var printable = 0;
+      for (var i = 0; i < bin.length; i++) {
+        var c = bin.charCodeAt(i);
+        if (c >= 32 && c < 127) printable++;
+      }
+      if (printable / bin.length < 0.9) return '';
+      return bin;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function safeDecodeURI(s) {
+    try { return decodeURIComponent(s); } catch (e) { return s; }
+  }
+
+  // Procura URLs e textos escondidos (parâmetros de redirecionamento, base64 no caminho)
+  function findHidden(url) {
+    var out = { urls: [], texts: [] };
+    function take(raw, how) {
+      if (!raw) return;
+      var v = safeDecodeURI(raw).trim();
+      var m = /^(https?:\/\/[^\s|"'<>]+)/i.exec(v);
+      if (m) { out.urls.push({ url: m[1], how: how }); return; }
+      if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(v)) { out.urls.push({ url: 'http://' + v.split(/[\s|]/)[0], how: how }); return; }
+      var dec = safeB64(v);
+      if (dec) {
+        var m2 = /(https?:\/\/[^\s|"'<>]+)/i.exec(dec);
+        if (m2) out.urls.push({ url: m2[1], how: 'base64' });
+        out.texts.push(dec.slice(0, 200));
+      }
+    }
+    url.searchParams.forEach(function (val, key) {
+      if (REDIRECT_PARAMS.test(key) || /^https?%3a|^https?:/i.test(val) || val.length >= 16) take(val, 'parâmetro ' + key);
+    });
+    url.pathname.split(/[\/:]/).forEach(function (seg) {
+      if (seg.length >= 16) take(seg, 'caminho');
+    });
+    return out;
+  }
+
+  function analyzeLink(link, depth) {
+    depth = depth || 0;
     var flags = [];
+    function flag(id, w, level, label) { flags.push({ id: id, w: w, level: level, label: label }); }
     var href = link.href;
     var lower = href.toLowerCase();
     if (/^(javascript|data|vbscript):/i.test(lower)) {
-      flags.push({ id: 'link-script', w: 22, level: 'alto', label: 'Link executa código ou embute conteúdo (' + lower.split(':')[0] + ':)' });
+      flag('link-script', 22, 'alto', 'Link executa código ou embute conteúdo (' + lower.split(':')[0] + ':)');
       link.host = '';
       return flags;
     }
@@ -388,40 +509,133 @@
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return flags;
     var host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    link.host = host;
-    link.reg = registrable(host);
+    if (depth === 0) {
+      link.host = host;
+      link.reg = registrable(host);
+      link.https = url.protocol === 'https:';
+    }
+    var reg = registrable(host);
+    var label = mainLabel(reg);
+    var official = isOfficialHost(host);
 
-    if (isIp(host)) flags.push({ id: 'link-ip', w: 18, level: 'alto', label: 'Link aponta direto para um endereço IP' });
-    if (/@/.test(href.split('//')[1] ? href.split('//')[1].split('/')[0] : '')) {
-      flags.push({ id: 'link-at', w: 15, level: 'alto', label: 'Endereço com "@" que esconde o destino real' });
-    }
-    if (host.indexOf('xn--') !== -1) flags.push({ id: 'link-puny', w: 12, level: 'medio', label: 'Domínio internacionalizado (pode imitar letras)' });
-    var short = inList(host, SHORTENERS);
-    if (short) flags.push({ id: 'link-short', w: 10, level: 'medio', label: 'Encurtador de link esconde o destino (' + short + ')' });
-    var free = inList(host, FREE_HOSTING);
-    if (free) flags.push({ id: 'link-freehost', w: 10, level: 'medio', label: 'Hospedagem gratuita, comum em páginas falsas (' + free + ')' });
-    if (!isIp(host) && SUSPICIOUS_TLDS.indexOf(tld(host)) !== -1) {
-      flags.push({ id: 'link-tld', w: 7, level: 'medio', label: 'Extensão de domínio muito usada em golpes (.' + tld(host) + ')' });
-    }
+    // --- destino e identidade do domínio
+    if (isIp(host)) flag('link-ip', 18, 'alto', 'Link aponta direto para um endereço IP');
+    var authority = href.split('//')[1] ? href.split('//')[1].split(/[/?#]/)[0] : '';
+    if (/@/.test(authority)) flag('link-at', 15, 'alto', 'Endereço com "@" que esconde o destino real');
+    if (/[^\x00-\x7f]/.test(authority) || host.indexOf('xn--') !== -1) flag('link-puny', 12, 'medio', 'Domínio internacionalizado (pode imitar letras de outro alfabeto)');
     var look = lookalike(host);
-    if (look) flags.push({ id: 'link-brand', w: look.org ? 30 : 22, level: 'alto', label: look.org ? 'Link imita o domínio da sua organização (' + look.brand + ')' : (look.site ? 'Link imita ' + look.brand : 'Link usa o nome de ' + look.brand + ' em domínio não oficial') });
+    if (look) flag('link-brand', look.org ? 30 : 22, 'alto', look.org ? 'Link imita o domínio da sua organização (' + look.brand + ')' : (look.site ? 'Link imita ' + look.brand : 'Link usa o nome de ' + look.brand + ' em domínio não oficial'));
+    var gov = govLookalike(host);
+    if (gov && !look) flag('link-gov', 20, 'alto', 'Domínio com cara de serviço público (' + gov.join(', ') + ') fora do gov.br');
+    if (!official && !gov && !look) {
+      var bait = baitWords(host);
+      if (bait.length) flag('link-bait-domain', 8, 'medio', 'Domínio com palavras de isca (' + bait.join(', ') + ')');
+    }
+    var short = inList(host, SHORTENERS);
+    if (short) flag('link-short', 10, 'medio', 'Encurtador de link esconde o destino (' + short + ')');
+    var free = inList(host, FREE_HOSTING);
+    if (free) flag('link-freehost', 10, 'medio', 'Hospedagem gratuita, comum em páginas falsas (' + free + ')');
+    if (!isIp(host) && SUSPICIOUS_TLDS.indexOf(tld(host)) !== -1) flag('link-tld', 7, 'medio', 'Extensão de domínio muito usada em golpes (.' + tld(host) + ')');
+    if (url.port && url.port !== '80' && url.port !== '443') flag('link-port', 8, 'medio', 'Porta fora do padrão (:' + url.port + ')');
 
+    // --- estrutura fora do padrão
+    if (!isIp(host) && !official) {
+      var subLevels = host.split('.').length - reg.split('.').length;
+      if (subLevels >= 3) flag('link-subdomains', 3, 'baixo', 'Muitos subdomínios (' + subLevels + ' níveis antes de ' + reg + ')');
+      if (label.length >= 20) flag('link-long-label', 3, 'baixo', 'Nome de domínio muito longo (' + label.length + ' caracteres)');
+      if ((label.match(/-/g) || []).length >= 2) flag('link-hyphens', 3, 'baixo', 'Domínio com vários hífens (' + label + ')');
+      if (/[a-z]/.test(label) && /\d/.test(label) && !look) flag('link-digits', 2, 'baixo', 'Domínio mistura letras e números (' + label + ')');
+    }
+    if (!official && PATH_LOGIN.test(url.pathname + url.search)) flag('link-path-login', 6, 'medio', 'Caminho do link fala em login, conta ou senha');
     var ext = fileExt(url.pathname);
     if (DANGEROUS_EXT.indexOf(ext) !== -1 || MACRO_EXT.indexOf(ext) !== -1 || ARCHIVE_EXT.indexOf(ext) !== -1 || ext === 'html' || ext === 'htm') {
-      flags.push({ id: 'link-file', w: 12, level: 'medio', label: 'Link baixa um arquivo .' + ext });
+      flag('link-file', 12, 'medio', 'Link baixa um arquivo .' + ext);
     }
+    if (url.protocol === 'http:') flag('link-http', 3, 'baixo', 'Link sem HTTPS (conexão sem criptografia)');
 
-    if (link.text) {
-      var shown = DOMAIN_LIKE.exec(link.text.trim());
-      if (shown) {
-        var shownReg = registrable(shown[1].toLowerCase());
-        if (shownReg && link.reg && shownReg !== link.reg) {
-          flags.push({ id: 'link-mismatch', w: 22, level: 'alto', label: 'Texto mostra ' + shownReg + ', mas o link leva para ' + link.reg });
+    if (depth === 0) {
+      if (href.length > 250) flag('link-long', 2, 'baixo', 'URL muito longa (' + href.length + ' caracteres)');
+      if ((href.match(/%[0-9a-f]{2}/gi) || []).length > 15 || /%25[0-9a-f]{2}/i.test(href)) flag('link-encoded', 2, 'baixo', 'URL com muita codificação (%xx)');
+      if (/[a-z0-9._%+-]+(@|%40)[a-z0-9.-]+\.[a-z]{2,}/i.test(url.search + url.pathname)) flag('link-email-param', 2, 'baixo', 'URL carrega um endereço de e-mail (rastreio individual)');
+
+      // texto mostra um domínio e leva a outro
+      if (link.text) {
+        var shown = DOMAIN_LIKE.exec(link.text.trim());
+        if (shown) {
+          var shownReg = registrable(shown[1].toLowerCase());
+          if (shownReg && reg && shownReg !== reg) flag('link-mismatch', 22, 'alto', 'Texto mostra ' + shownReg + ', mas o link leva para ' + reg);
+        }
+        if (/\b(do not click|don'?t click|nao clique|não clique)\b/i.test(link.text)) flag('link-honeypot', 3, 'baixo', 'Link-armadilha para robôs (honeypot), típico de envio em massa');
+      }
+
+      // rastreamento e plataformas de envio (contexto, sem pontos)
+      var esp = inList(host, ESP);
+      if (esp) flag('link-esp', 0, 'info', 'Plataforma de e-mail em massa (' + esp + ')');
+      else if (TRACK_HOST.test(host) || TRACK_PATH.test(url.pathname)) flag('link-tracking', 0, 'info', 'Link de rastreamento de cliques');
+
+      // destino escondido (redirecionador, base64)
+      var hidden = findHidden(url);
+      link.decoded = hidden.texts.slice(0, 3);
+      if (hidden.texts.length) {
+        flag('link-b64', 2, 'baixo', 'URL carrega dados codificados (base64)');
+        if (hidden.texts.some(function (t) { return /honeypot/i.test(t); }) && !flags.some(function (f) { return f.id === 'link-honeypot'; })) {
+          flag('link-honeypot', 3, 'baixo', 'Link-armadilha para robôs (honeypot), típico de envio em massa');
         }
       }
+      var finals = hidden.urls.filter(function (h) {
+        try { return registrable(new URL(h.url).hostname.toLowerCase()) !== reg; } catch (e) { return false; }
+      });
+      if (finals.length) {
+        link.finalUrl = finals[0].url;
+        link.finalHow = finals[0].how;
+        var finalReg = registrable(new URL(finals[0].url).hostname.toLowerCase());
+        var nested = analyzeLink({ href: finals[0].url, text: '' }, depth + 1);
+        flag('link-redirect', nested.length ? 6 : 4, nested.length ? 'medio' : 'baixo', 'Redirecionador esconde o destino real (' + reg + ' → ' + finalReg + ')');
+        nested.forEach(function (f) {
+          var same = flags.some(function (x) { return x.id === f.id && x.label === f.label; });
+          if (same) return;
+          flags.push({ id: f.id + ':destino', w: f.w, level: f.level, label: 'Destino final: ' + f.label.charAt(0).toLowerCase() + f.label.slice(1) });
+        });
+      }
     }
-    if (url.protocol === 'http:') flags.push({ id: 'link-http', w: 3, level: 'baixo', label: 'Link sem HTTPS' });
     return flags;
+  }
+
+  // ---------- resumo dos links ----------
+  function linkStats(links, senderDomain) {
+    var senderReg = senderDomain ? registrable(senderDomain) : '';
+    var st = { total: 0, https: 0, http: 0, other: 0, external: 0, redirects: 0, flagged: 0, domains: [] };
+    var map = {};
+    (links || []).forEach(function (l) {
+      st.total++;
+      if (!l.host) st.other++;
+      else if (l.https) st.https++;
+      else st.http++;
+      if (l.finalUrl) st.redirects++;
+      if ((l.flags || []).some(function (f) { return f.level !== 'info' && f.level !== 'ok'; })) st.flagged++;
+      var regs = [];
+      if (l.reg) regs.push({ reg: l.reg, final: false });
+      if (l.finalUrl) {
+        try { regs.push({ reg: registrable(new URL(l.finalUrl).hostname.toLowerCase()), final: true }); } catch (e) { /* ignora */ }
+      }
+      regs.forEach(function (x) {
+        var d = map[x.reg];
+        if (!d) {
+          d = map[x.reg] = {
+            reg: x.reg, count: 0, same: !!senderReg && x.reg === senderReg,
+            official: isOfficialHost(x.reg), hidden: false, flagged: false
+          };
+          st.domains.push(d);
+        }
+        d.count++;
+        if (x.final) d.hidden = true;
+        if ((l.flags || []).some(function (f) { return f.level === 'alto' || f.level === 'medio'; })) d.flagged = true;
+      });
+    });
+    st.domains.forEach(function (d) { if (!d.same) st.external++; });
+    st.domains.sort(function (a, b) { return (b.flagged - a.flagged) || (a.same - b.same) || (b.count - a.count); });
+    st.senderReg = senderReg;
+    return st;
   }
 
   // ---------- autenticação ----------
@@ -503,6 +717,8 @@
         };
         add('alto', look.kind === 'nome' ? 24 : 30, titles[look.kind], from.domain, 'from-lookalike');
       }
+      var fromGov = !look ? govLookalike(from.domain) : null;
+      if (fromGov) add('alto', 20, 'Remetente com cara de serviço público (' + fromGov.join(', ') + ') fora do gov.br', from.domain, 'from-gov');
       if (from.domain.indexOf('xn--') !== -1) add('medio', 12, 'Domínio do remetente internacionalizado', from.domain + ' · pode usar letras de outros alfabetos', 'from-puny');
 
       var nameBrand = from.name ? brandInText(from.name) : null;
@@ -568,6 +784,16 @@
         g.count++;
       });
     });
+    if (fromReg) {
+      var unaligned = links.filter(function (l) {
+        return l.reg && l.reg !== fromReg && !isOfficialHost(l.host || l.reg) &&
+          !l.flags.some(function (f) { return f.id === 'link-esp' || f.id === 'link-tracking'; });
+      });
+      var regsOut = unaligned.map(function (l) { return l.reg; }).filter(function (r, i, a) { return a.indexOf(r) === i; });
+      if (regsOut.length) {
+        add('baixo', 3, 'Links levam para fora do domínio do remetente', fromReg + ' → ' + regsOut.slice(0, 3).join(', ') + (regsOut.length > 3 ? '…' : ''), 'link-unaligned');
+      }
+    }
     var qrLinks = links.filter(function (l) { return l.source === 'qr'; });
     if (qrLinks.length) {
       add('alto', 18, 'Link escondido em QR code (quishing)',
@@ -594,6 +820,13 @@
         add('medio', 10, 'Conteúdo ativo no HTML', active.length + ' elemento(s): ' +
           Array.prototype.slice.call(active, 0, 4).map(function (e) { return '<' + e.tagName.toLowerCase() + '>'; }).join(' '), 'html-active');
       }
+      var imgs = Array.prototype.slice.call(doc.querySelectorAll('img[src]')).filter(function (im) { return /^https?:/i.test(im.getAttribute('src') || ''); });
+      var pixels = imgs.filter(function (im) {
+        var w = im.getAttribute('width'), h = im.getAttribute('height'), src = im.getAttribute('src') || '';
+        return (w && h && +w <= 3 && +h <= 3) || /\/(view|open|pixel|track|o)\b|\.gif(\?|$)/i.test(src);
+      });
+      if (pixels.length) add('baixo', 2, 'Pixel de rastreio: avisa o remetente quando o e-mail é aberto', pixels.length + ' imagem(ns) · ' + trunc(defang(pixels[0].getAttribute('src')), 70), 'html-pixel');
+      else if (imgs.length) add('info', 0, 'Imagens remotas carregam do servidor do remetente ao abrir o e-mail', imgs.length + ' imagem(ns) · ' + trunc(defang(imgs[0].getAttribute('src')), 70), 'html-remote-img');
       var refresh = doc.querySelector('meta[http-equiv="refresh" i]');
       if (refresh) add('medio', 10, 'Redirecionamento automático no HTML', trunc(refresh.getAttribute('content'), 80), 'html-refresh');
     }
@@ -710,6 +943,7 @@
     return {
       score: score,
       route: route,
+      linkStats: linkStats(links, from.domain),
       techniques: Object.keys(techniques).sort().map(function (k) { return techniques[k]; }),
       verdict: verdict,
       indicators: indicators,
@@ -774,6 +1008,7 @@
     indicators.sort(function (a, b) { return order[a.level] - order[b.level] || b.weight - a.weight; });
     return {
       mode: 'arquivo',
+      linkStats: linkStats(list, ''),
       score: score,
       verdict: hasHigh ? 'phishing' : hasMed ? 'suspeito' : 'seguro',
       indicators: indicators,
@@ -788,13 +1023,45 @@
     };
   }
 
+  // Junta achados de fontes externas (consulta online) e recalcula pontuação e veredito
+  function addFindings(result, list) {
+    (list || []).forEach(function (f) {
+      var ind = { id: f.id, level: f.level, weight: f.weight || 0, title: f.title, evidence: f.evidence, source: f.source, link: f.link, online: true };
+      ind.mitre = global.FarolMitre && f.level !== 'ok' ? global.FarolMitre.forIndicator(f.id) : [];
+      result.indicators.push(ind);
+    });
+    var techniques = {};
+    result.indicators.forEach(function (i) { if (i.level !== 'ok') (i.mitre || []).forEach(function (t) { techniques[t.id] = t; }); });
+    result.techniques = Object.keys(techniques).sort().map(function (k) { return techniques[k]; });
+    var score = 0;
+    result.indicators.forEach(function (i) { if (i.level !== 'ok') score += i.weight || 0; });
+    result.score = Math.max(0, Math.min(100, Math.round(score)));
+    if (result.mode === 'arquivo') {
+      if (result.verdict !== 'neutro') {
+        var hi = result.indicators.some(function (i) { return i.level === 'alto'; });
+        var me = result.indicators.some(function (i) { return i.level === 'medio'; });
+        result.verdict = hi ? 'phishing' : me ? 'suspeito' : 'seguro';
+      }
+    } else {
+      result.verdict = result.score >= THRESHOLDS.phishing ? 'phishing' : result.score >= THRESHOLDS.suspeito ? 'suspeito' : 'seguro';
+    }
+    var order = { alto: 0, medio: 1, baixo: 2, info: 3, ok: 4 };
+    result.indicators.sort(function (a, b) { return order[a.level] - order[b.level] || b.weight - a.weight; });
+    return result;
+  }
+
   global.FarolAnalyzer = {
+    addFindings: addFindings,
+    isFreemail: function (d) { return !!inList(String(d || '').toLowerCase(), FREEMAIL); },
+    isOfficialHost: isOfficialHost,
     analyzeLinks: analyzeLinks,
     analyze: analyze,
     defang: defang,
     registrable: registrable,
     parseHtml: parseHtml,
     normalizeDomain: normalizeDomain,
+    analyzeLink: analyzeLink,
+    govLookalike: govLookalike,
     brandLookalike: lookalike,
     THRESHOLDS: THRESHOLDS
   };

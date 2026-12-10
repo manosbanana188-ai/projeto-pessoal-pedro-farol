@@ -11,7 +11,7 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 cpSync(join(root, 'web'), out, {
   recursive: true,
-  filter: (src) => !/[\\/](_headers|vercel\.json|\.htaccess)$/.test(src)
+  filter: (src) => !/[\\/](_headers|vercel\.json|\.htaccess|package\.json|api)$/.test(src) && !/[\\/]api[\\/]/.test(src)
 });
 const manifest = JSON.parse(readFileSync(join(root, 'extensao', 'manifest.json'), 'utf8'));
 manifest.version = pkg.version;

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0 — 2026-12-10
+- **Consulta online automática (opcional)**: depois da análise local, uma tela de contagem mostra o Farol consultando a internet. O resultado volta para o relatório e para a pontuação.
+  - **Registro (RDAP / Registro.br)**: idade do domínio, com +25 se tiver menos de 30 dias e +10 se tiver menos de 6 meses. Mostra também o titular e o CNPJ dos `.br` e acusa domínio inexistente.
+  - **Certificados (crt.sh)**: primeiro certificado HTTPS emitido há menos de 14 dias, e quem emitiu.
+  - **DNS**: se o domínio está no ar, se recebe e-mail, a política DMARC do remetente e o logotipo verificado (BIMI).
+  - **Hospedagem (Team Cymru)**: provedor (ASN) e país do IP.
+  - **Popularidade (Tranco)**: ranking entre os sites mais acessados.
+  - **Reputação, com chave de API**: Google Safe Browsing (+40), VirusTotal (+35 com 2 ou mais antivírus) e URLhaus (+35).
+  - **urlscan.io sob demanda**: abre a página num navegador isolado e devolve o veredito, as marcas imitadas e um link para o relatório, com confirmação em dois cliques e aviso de que conta como clique.
+- Nova aba **Internet** com a tabela por domínio: idade, titular, certificados, DNS, hospedagem e reputação, em cores.
+- Função de servidor `web/api/` (Vercel) e `functions/api/` (Cloudflare Pages) com:
+  - lista fixa de hosts consultados, sem acesso ao site suspeito;
+  - validação de entrada, bloqueio de IP privado, checagem de origem e limite de consultas;
+  - chaves só no servidor.
+- `b.br` (categoria exclusiva de bancos) passa a contar como domínio verificado.
+- Novo indicador "Links levam para fora do domínio do remetente" (+3).
+- `npm run serve` sobe o site com as funções. `npm run serve:simulado` faz o mesmo com respostas simuladas, sem internet.
+
 ## 1.5.0 — 2026-12-10
 - **Triagem em lote**: selecione ou arraste vários `.eml` de uma vez, ou um arquivo `.mbox`, até 300 e-mails. O Farol analisa todos e monta uma tabela com veredito, pontuação, links, links sem HTTPS, domínios diferentes do remetente e os principais alertas de cada e-mail.
   - **Filtros**: veredito, "com link sem HTTPS", "com links para outros domínios", "com redirecionador", "com anexo" e busca por assunto, remetente ou domínio.

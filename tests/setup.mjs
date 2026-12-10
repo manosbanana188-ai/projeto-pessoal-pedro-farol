@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url';
 globalThis.DOMParser = DOMParser;
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-for (const f of ['sites', 'parser', 'mitre', 'route', 'analyzer', 'kql', 'qr']) {
+for (const f of ['sites', 'parser', 'mitre', 'route', 'analyzer', 'kql', 'qr', 'online']) {
   await import(join(root, 'web', 'js', f + '.js'));
 }
 
-export const { FarolParser, FarolAnalyzer, FarolKQL, FarolMitre, FarolRoute, FarolQR } = globalThis;
+export const { FarolParser, FarolAnalyzer, FarolKQL, FarolMitre, FarolRoute, FarolQR, FarolOnline } = globalThis;
 
 export function amostra(nome) {
   return new Uint8Array(readFileSync(join(root, 'amostras', nome)));

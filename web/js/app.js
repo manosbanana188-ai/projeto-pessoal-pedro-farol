@@ -150,11 +150,13 @@
       return sha256(bytes).then(function (h) {
         result.kql = window.FarolKQL ? FarolKQL.build(result) : [];
         var entry = { name: name, parent: '', msg: null, result: result, fileHash: h, at: new Date(), mode: 'arquivo' };
-        history = history.filter(function (x) { return x.name !== name; });
-        history.unshift(entry);
-        if (history.length > MAX_HISTORY) history.pop();
-        renderHistory();
-        render(entry);
+        return maybeInvestigate(entry).then(function () {
+          history = history.filter(function (x) { return x.name !== name; });
+          history.unshift(entry);
+          if (history.length > MAX_HISTORY) history.pop();
+          renderHistory();
+          render(entry);
+        });
       });
     }).catch(function (e) {
       showError('A leitura falhou (' + (e && e.message ? e.message : 'erro desconhecido') + '). Tente outra imagem ou o PDF original.');
@@ -177,6 +179,259 @@
       }
     }
   });
+
+  // ---------- vários arquivos / mbox → triagem em lote ----------
+  var MAX_BATCH = 300;
+  var batch = null; // { items: [entry], filters: {...} }
+
+  function readBytes(file) {
+    return file.arrayBuffer ? file.arrayBuffer().then(function (b) { return new Uint8Array(b); }) : new Promise(function (res, rej) {
+      var r = new FileReader();
+      r.onload = function () { res(new Uint8Array(r.result)); };
+      r.onerror = rej;
+      r.readAsArrayBuffer(file);
+    });
+  }
+
+  function splitMbox(bytes) {
+    var text = FarolParser.bytesToBinary(bytes);
+    if (text.slice(0, 5) !== 'From ') return null;
+    var parts = text.split(/\r?\n(?=From [^\r\n]*\r?\n)/);
+    if (parts.length < 2) return null;
+    return parts.map(function (p) {
+      return FarolParser.binaryToBytes(p.replace(/^From [^\r\n]*\r?\n/, '').replace(/^>(>*From )/gm, '$1'));
+    }).filter(function (b) { return b.length > 20; });
+  }
+
+  function handleFiles(list) {
+    var files = Array.prototype.slice.call(list || []);
+    if (!files.length) return;
+    var emls = files.filter(function (f) { return fileKind(f) === 'eml' && !/\.msg$/i.test(f.name); });
+    if (files.length === 1) {
+      var f = files[0];
+      if (fileKind(f) !== 'eml' || f.size > MAX_BYTES) { handleFile(f); return; }
+      readBytes(f).then(function (bytes) {
+        var parts = splitMbox(bytes);
+        if (parts && parts.length > 1) runBatch(parts.map(function (b, i) { return { name: f.name + ' #' + (i + 1), bytes: b }; }));
+        else handleFile(f);
+      });
+      return;
+    }
+    if (!emls.length) { handleFile(files[0]); return; }
+    Promise.all(emls.filter(function (f) { return f.size <= MAX_BYTES; }).map(function (f) {
+      return readBytes(f).then(function (bytes) {
+        var parts = splitMbox(bytes);
+        return parts && parts.length > 1
+          ? parts.map(function (b, i) { return { name: f.name + ' #' + (i + 1), bytes: b }; })
+          : [{ name: f.name, bytes: bytes }];
+      });
+    })).then(function (groups) {
+      runBatch([].concat.apply([], groups));
+    });
+  }
+
+  function analyzeOne(item, lookup) {
+    var msg = FarolParser.parse(item.bytes);
+    if (!msg.headers.length) return Promise.resolve({ name: item.name, error: 'sem cabeçalhos de e-mail' });
+    var doc = null;
+    try { doc = FarolAnalyzer.parseHtml(msg.html); } catch (e) { doc = null; }
+    // em lote, só imagens são lidas para QR (PDFs ficam para a análise individual)
+    var imgs = msg.attachments.filter(function (a) { return /^image\//i.test(a.contentType || ''); });
+    var scan = window.FarolQR ? FarolQR.scan(imgs, doc) : Promise.resolve({ codes: [], links: [], notes: [] });
+    return scan.then(function (qr) {
+      var result = FarolAnalyzer.analyze(msg, { links: qr.links, orgDomains: orgDomains });
+      result.qr = qr;
+      result.orgDomains = orgDomains.slice();
+      if (lookup && result.route) FarolRoute.locate(result.route, lookup);
+      return Promise.all([sha256(item.bytes), Promise.all(result.attachments.map(function (a) { return sha256(a.bytes); }))]).then(function (h) {
+        result.attachments.forEach(function (a, i) { a.sha256 = h[1][i]; });
+        result.kql = window.FarolKQL ? FarolKQL.build(result) : [];
+        return { name: item.name, parent: '', msg: msg, result: result, fileHash: h[0], at: new Date(), fromBatch: true };
+      });
+    }).catch(function (e) {
+      return { name: item.name, error: e && e.message ? e.message : 'erro' };
+    });
+  }
+
+  function runBatch(items) {
+    if (busy) return;
+    if (items.length > MAX_BATCH) items = items.slice(0, MAX_BATCH);
+    busy = true;
+    lastRun = { batch: items };
+    setBusy(true);
+    $report.textContent = '';
+    var status = el('p', { class: 'loading', role: 'status' }, [el('span', { class: 'loading-light', 'aria-hidden': 'true' }), el('span', { text: 'Preparando ' + items.length + ' e-mails…' })]);
+    append($report, status);
+    var done = [];
+    var geo = window.FarolRoute ? FarolRoute.loadGeo('data/geoip-v4.bin') : Promise.resolve(null);
+    geo.then(function (lookup) {
+      var chain = Promise.resolve();
+      var i = 0;
+      function next() {
+        if (i >= items.length) return Promise.resolve();
+        var item = items[i++];
+        status.lastChild.textContent = 'Analisando ' + i + ' de ' + items.length + '… ' + item.name;
+        return analyzeOne(item, lookup).then(function (entry) {
+          if (item.parent) entry.parent = item.parent;
+          done.push(entry);
+          // relato encaminhado como anexo: o e-mail anexado entra no lote também
+          if (entry.msg && entry.msg.attachedMessages.length && items.length < MAX_BATCH) {
+            entry.msg.attachedMessages.forEach(function (m) {
+              if (items.length < MAX_BATCH) items.push({ name: (m.name || 'e-mail anexado.eml'), parent: item.name, bytes: FarolParser.binaryToBytes(m.binary) });
+            });
+          }
+          return next();
+        });
+      }
+      return next();
+    }).then(function () {
+      batch = { items: done, filters: { verdict: 'todos', http: false, external: false, redirect: false, attach: false, q: '', sort: 'score' } };
+      renderBatch();
+    }).catch(function (e) {
+      showError('A triagem em lote falhou (' + (e && e.message ? e.message : 'erro') + ').');
+    }).then(function () {
+      busy = false;
+      setBusy(false);
+    });
+  }
+
+  function batchFilter(entry) {
+    var f = batch.filters;
+    if (entry.error) return f.verdict === 'todos' && !f.http && !f.external && !f.redirect && !f.attach && !f.q;
+    var r = entry.result, st = r.linkStats || {};
+    if (f.verdict !== 'todos' && r.verdict !== f.verdict) return false;
+    if (f.http && !(st.http > 0)) return false;
+    if (f.external && !(st.external > 0)) return false;
+    if (f.redirect && !(st.redirects > 0)) return false;
+    if (f.attach && !r.attachments.filter(function (a) { return !a.inline; }).length) return false;
+    if (f.q) {
+      var hay = (entry.name + ' ' + r.summary.subject + ' ' + r.summary.from.address + ' ' + r.summary.from.name + ' ' +
+        (st.domains || []).map(function (d) { return d.reg; }).join(' ')).toLowerCase();
+      if (hay.indexOf(f.q.toLowerCase()) === -1) return false;
+    }
+    return true;
+  }
+
+  function renderBatch() {
+    if (!batch) return;
+    var items = batch.items;
+    var ok = items.filter(function (e) { return !e.error; });
+    var count = function (v) { return ok.filter(function (e) { return e.result.verdict === v; }).length; };
+    var rows = items.filter(batchFilter);
+    if (batch.filters.sort === 'score') rows = rows.slice().sort(function (a, b) { return (b.error ? -1 : b.result.score) - (a.error ? -1 : a.result.score); });
+    $report.textContent = '';
+
+    var f = batch.filters;
+    function check(key, label) {
+      var id = 'flt-' + key;
+      var input = el('input', { type: 'checkbox', id: id });
+      input.checked = !!f[key];
+      input.addEventListener('change', function () { f[key] = input.checked; renderBatch(); });
+      return el('label', { class: 'flt-check', for: id }, [input, ' ', label]);
+    }
+    var sel = el('select', { id: 'flt-verdict', class: 'flt-select' }, [['todos', 'Todos os vereditos'], ['phishing', 'Só Phishing'], ['suspeito', 'Só Suspeito'], ['seguro', 'Só Seguro']].map(function (o) {
+      var op = el('option', { value: o[0] }, o[1]);
+      if (f.verdict === o[0]) op.selected = true;
+      return op;
+    }));
+    sel.addEventListener('change', function () { f.verdict = sel.value; renderBatch(); });
+    var sort = el('select', { id: 'flt-sort', class: 'flt-select' }, [['score', 'Mais suspeitos primeiro'], ['ordem', 'Ordem dos arquivos']].map(function (o) {
+      var op = el('option', { value: o[0] }, o[1]);
+      if (f.sort === o[0]) op.selected = true;
+      return op;
+    }));
+    sort.addEventListener('change', function () { f.sort = sort.value; renderBatch(); });
+    var search = el('input', { type: 'search', id: 'flt-q', class: 'flt-search', placeholder: 'Buscar assunto, remetente ou domínio…', autocomplete: 'off', spellcheck: 'false' });
+    search.value = f.q;
+    search.addEventListener('input', function () {
+      f.q = search.value;
+      clearTimeout(search._t);
+      search._t = setTimeout(function () { renderBatch(); var s2 = document.getElementById('flt-q'); if (s2) { s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); } }, 250);
+    });
+
+    var exportBtn = el('button', { type: 'button', class: 'btn btn-line btn-sm' }, 'Exportar CSV');
+    exportBtn.addEventListener('click', function () { download('farol-lote.csv', 'text/csv;charset=utf-8', batchCsv(rows)); });
+
+    append($report, [
+      el('div', { class: 'report-head' }, [
+        el('div', { class: 'report-id' }, [
+          el('h2', { class: 'report-title', text: 'Triagem em lote' }),
+          el('p', { class: 'report-from', text: items.length + ' e-mail' + (items.length > 1 ? 's' : '') + ' analisado' + (items.length > 1 ? 's' : '') + (items.length - ok.length ? ' · ' + (items.length - ok.length) + ' sem cabeçalhos' : '') })
+        ]),
+        el('ul', { class: 'batch-counts' }, [
+          el('li', null, [el('span', { class: 'tag tag-phishing', text: 'PHISHING' }), ' ', el('strong', { text: String(count('phishing')) })]),
+          el('li', null, [el('span', { class: 'tag tag-suspeito', text: 'SUSPEITO' }), ' ', el('strong', { text: String(count('suspeito')) })]),
+          el('li', null, [el('span', { class: 'tag tag-seguro', text: 'SEGURO' }), ' ', el('strong', { text: String(count('seguro')) })])
+        ])
+      ]),
+      el('div', { class: 'filters', role: 'group', 'aria-label': 'Filtros' }, [
+        el('div', { class: 'filters-row' }, [
+          el('label', { class: 'visually-hidden', for: 'flt-verdict' }, 'Veredito'), sel,
+          el('label', { class: 'visually-hidden', for: 'flt-sort' }, 'Ordenar'), sort,
+          el('label', { class: 'visually-hidden', for: 'flt-q' }, 'Buscar'), search
+        ]),
+        el('div', { class: 'filters-row' }, [
+          check('http', 'Com link sem HTTPS'),
+          check('external', 'Com links para outros domínios'),
+          check('redirect', 'Com redirecionador'),
+          check('attach', 'Com anexo')
+        ])
+      ]),
+      el('p', { class: 'muted small', text: rows.length + ' de ' + items.length + ' exibidos. Clique num e-mail para ver o relatório completo. Em lote, QR codes em PDF não são lidos: abra o e-mail para isso.' }),
+      rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'tbl tbl-batch' }, [
+        el('thead', null, el('tr', null, ['Veredito', 'E-mail', 'Links', 'Sem HTTPS', 'Outros domínios', 'Principais alertas'].map(function (h, i) {
+          return el('th', { scope: 'col', class: 'w-b' + i, text: h });
+        }))),
+        el('tbody', null, rows.map(function (e) {
+          if (e.error) {
+            return el('tr', null, [el('td', null, el('span', { class: 'tag tag-neutro', text: 'ERRO' })), el('th', { scope: 'row', class: 'mono', text: e.name }), el('td', { class: 'num' }, '—'), el('td', { class: 'num' }, '—'), el('td', { class: 'num' }, '—'), el('td', { class: 'muted', text: e.error })]);
+          }
+          var r = e.result, st = r.linkStats, v = verdictOf(r);
+          var open = el('button', { type: 'button', class: 'batch-open' }, [
+            el('span', { class: 'batch-subject', text: r.summary.subject || '(sem assunto)' }),
+            el('span', { class: 'batch-from mono', translate: 'no', text: r.summary.from.address || e.name }),
+            e.parent ? el('span', { class: 'batch-from', text: 'anexo de ' + e.parent }) : null
+          ]);
+          open.addEventListener('click', function () { render(e); });
+          var top = r.indicators.filter(function (i) { return i.level === 'alto' || i.level === 'medio'; }).slice(0, 2);
+          var ext = st.domains.filter(function (d) { return !d.same; });
+          return el('tr', null, [
+            el('td', null, [el('span', { class: 'tag tag-' + v.cls, text: v.label }), el('span', { class: 'batch-score mono', text: String(r.score) })]),
+            el('th', { scope: 'row' }, open),
+            el('td', { class: 'num mono', text: String(st.total) }),
+            el('td', { class: 'num mono' + (st.http ? ' is-warn' : ''), text: String(st.http) }),
+            el('td', null, ext.length ? [
+              el('span', { class: 'mono num-inline', text: String(ext.length) }),
+              el('span', { class: 'batch-domains mono', translate: 'no', text: ' ' + ext.slice(0, 2).map(function (d) { return d.reg; }).join(', ') + (ext.length > 2 ? '…' : '') })
+            ] : el('span', { class: 'muted', text: '0' })),
+            el('td', null, top.length ? el('ul', { class: 'flaglist' }, top.map(function (i) { return el('li', null, [levelTag(i.level), ' ', i.title]); })) : el('span', { class: 'muted', text: 'Nenhum alerta forte' }))
+          ]);
+        }))
+      ])) : el('p', { class: 'muted pad', text: 'Nenhum e-mail com esses filtros.' }),
+      el('div', { class: 'actions' }, [exportBtn])
+    ]);
+  }
+
+  function csvCell(v) {
+    v = String(v === undefined || v === null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; // evita injeção de fórmula no Excel
+    return '"' + v.replace(/"/g, '""') + '"';
+  }
+
+  function batchCsv(rows) {
+    var head = ['arquivo', 'veredito', 'pontuacao', 'remetente', 'assunto', 'links', 'https', 'sem_https', 'redirecionadores', 'dominios_externos', 'alertas'];
+    var lines = [head.join(';')];
+    rows.forEach(function (e) {
+      if (e.error) { lines.push([e.name, 'erro', '', '', '', '', '', '', '', '', e.error].map(csvCell).join(';')); return; }
+      var r = e.result, st = r.linkStats;
+      lines.push([
+        e.name, r.verdict, r.score, r.summary.from.address, r.summary.subject, st.total, st.https, st.http, st.redirects,
+        st.domains.filter(function (d) { return !d.same; }).map(function (d) { return d.reg; }).join(' '),
+        r.indicators.filter(function (i) { return i.level === 'alto' || i.level === 'medio'; }).map(function (i) { return i.title; }).join(' | ')
+      ].map(csvCell).join(';'));
+    });
+    return '﻿' + lines.join('\r\n');
+  }
 
   function handleFile(file) {
     if (!file) return;
@@ -205,6 +460,110 @@
 
   var busy = false;
   var lastRun = null;
+
+  // ---------- consulta online (opcional) ----------
+  var ONLINE_KEY = 'farol.consulta-online';
+  var onlineStatus = null;
+  var onlineEnabled = true;
+  try { onlineEnabled = localStorage.getItem(ONLINE_KEY) !== 'nao'; } catch (e) { onlineEnabled = true; }
+  var $onlineOpt = document.getElementById('online-opt');
+  var $onlineToggle = document.getElementById('online-toggle');
+  var $privacy = document.getElementById('privacy-text');
+
+  function updatePrivacy() {
+    if (!$privacy) return;
+    $privacy.textContent = onlineStatus && onlineEnabled
+      ? 'O e-mail é lido só no seu navegador. Com a consulta online ligada, só domínios, links e o IP de origem vão para a internet. Links não são clicáveis e anexos nunca são executados.'
+      : 'O e-mail é lido só no seu navegador. Nada dele é enviado, salvo ou aberto: links não são clicáveis e anexos nunca são executados.';
+  }
+
+  if (window.FarolOnline && $onlineOpt) {
+    FarolOnline.available().then(function (st) {
+      onlineStatus = st;
+      if (!st) return;
+      $onlineOpt.hidden = false;
+      $onlineToggle.checked = onlineEnabled;
+      updatePrivacy();
+    });
+    $onlineToggle.addEventListener('change', function () {
+      onlineEnabled = $onlineToggle.checked;
+      try { localStorage.setItem(ONLINE_KEY, onlineEnabled ? 'sim' : 'nao'); } catch (e) { /* só nesta aba */ }
+      updatePrivacy();
+    });
+  }
+
+  var SOURCE_NAMES = { registro: 'Registro (RDAP)', certificados: 'Certificados (crt.sh)', dns: 'DNS', hospedagem: 'Hospedagem (ASN)', popularidade: 'Popularidade (Tranco)', safebrowsing: 'Google Safe Browsing', virustotal: 'VirusTotal', urlhaus: 'URLhaus', urlscan: 'urlscan' };
+
+  // Tela de contagem enquanto a internet responde; sempre termina (resultado, erro ou "ver sem esperar")
+  function maybeInvestigate(entry) {
+    if (!onlineStatus || !onlineEnabled || !window.FarolOnline) return Promise.resolve();
+    var t = FarolOnline.targets(entry.result);
+    if (!t.dominios.length && !t.urls.length && !t.ips.length) return Promise.resolve();
+    var est = Math.min(25, 6 + 2 * t.dominios.length);
+    var HARD = 35;
+    var ctl = new AbortController();
+    var started = Date.now();
+    var r = entry.result, v = verdictOf(r);
+
+    $report.textContent = '';
+    var num = el('span', { class: 'cd-num mono', text: String(est) });
+    var bar = el('span', { class: 'cd-bar-fill' });
+    var label = el('span', { class: 'cd-label', text: 'segundos (estimativa)' });
+    var skip = el('button', { type: 'button', class: 'btn btn-line btn-sm' }, 'Ver resultado sem esperar');
+    var fontes = onlineStatus.fontes || {};
+    append($report, el('section', { class: 'investigating', 'aria-live': 'polite', 'aria-busy': 'true' }, [
+      el('div', { class: 'inv-head' }, [
+        el('span', { class: 'loading-light', 'aria-hidden': 'true' }),
+        el('div', null, [
+          el('h2', { class: 'report-title', text: 'Investigando na internet' }),
+          el('p', { class: 'muted' }, ['A análise local já terminou (', el('span', { class: 'tag tag-' + v.cls, text: v.label }), ' · ' + r.score + '). Agora o Farol confere os domínios em fontes externas.'])
+        ])
+      ]),
+      el('div', { class: 'countdown', role: 'timer' }, [el('div', { class: 'cd-top' }, [num, label]), el('span', { class: 'cd-bar' }, bar)]),
+      el('div', { class: 'inv-cols' }, [
+        el('div', null, [
+          el('p', { class: 'inv-sub', text: 'Domínios e endereços' }),
+          el('ul', { class: 'inv-list mono', translate: 'no' }, t.dominios.map(function (d) { return el('li', { text: d }); })
+            .concat(t.ips.map(function (ip) { return el('li', { text: ip + ' (IP de origem)' }); })))
+        ]),
+        el('div', null, [
+          el('p', { class: 'inv-sub', text: 'Fontes' }),
+          el('ul', { class: 'inv-list' }, Object.keys(SOURCE_NAMES).filter(function (k) { return k !== 'urlscan'; }).map(function (k) {
+            return el('li', { class: fontes[k] ? 'is-on' : 'is-off', text: SOURCE_NAMES[k] + (fontes[k] ? '' : ' · sem chave configurada') });
+          }))
+        ])
+      ]),
+      el('div', { class: 'inv-actions' }, [skip, el('span', { class: 'muted small', text: 'Nada do conteúdo do e-mail é enviado.' })])
+    ]));
+
+    var timer = setInterval(function () {
+      var el2 = (Date.now() - started) / 1000;
+      var left = Math.max(0, Math.ceil(est - el2));
+      num.textContent = left > 0 ? String(left) : '…';
+      label.textContent = left > 0 ? 'segundos (estimativa)' : 'quase lá, algumas fontes estão lentas';
+      bar.style.width = Math.min(100, (el2 / est) * 100) + '%';
+      if (el2 > HARD) ctl.abort();
+    }, 200);
+
+    var skipped = false;
+    var done = new Promise(function (resolve) {
+      skip.addEventListener('click', function () { skipped = true; ctl.abort(); resolve(); });
+      FarolOnline.investigate(t, ctl.signal).then(function (resp) {
+        if (skipped) return;
+        r.online = resp;
+        r.onlineTargets = t;
+        FarolAnalyzer.addFindings(r, resp.achados || []);
+        resolve();
+      }).catch(function (e) {
+        r.onlineError = skipped ? 'Consulta interrompida: você pediu o resultado sem esperar.' : (e && e.name === 'AbortError' ? 'As fontes demoraram demais e a consulta foi interrompida.' : 'A consulta online falhou (' + (e && e.message ? e.message : 'erro') + ').');
+        resolve();
+      });
+    });
+    return done.then(function () {
+      clearInterval(timer);
+      if (skipped) r.onlineError = 'Consulta interrompida: você pediu o resultado sem esperar.';
+    });
+  }
 
   // ---------- domínios da organização (configuração, salva só neste navegador) ----------
   var ORG_KEY = 'farol.dominios-organizacao';
@@ -235,7 +594,8 @@
         ? 'Ignorado (não parece domínio): ' + invalid.slice(0, 3).join(', ')
         : (orgDomains.length ? 'Salvo.' : 'Lista vazia.');
       if (lastRun) {
-        if (lastRun.mime) runFile(lastRun.bytes, lastRun.name, lastRun.mime);
+        if (lastRun.batch) runBatch(lastRun.batch);
+        else if (lastRun.mime) runFile(lastRun.bytes, lastRun.name, lastRun.mime);
         else run(lastRun.bytes, lastRun.name, lastRun.parent);
       }
     });
@@ -299,11 +659,13 @@
         entry.fileHash = all[1];
         result.attachments.forEach(function (a, i) { a.sha256 = all[2][i]; });
         result.kql = window.FarolKQL ? FarolKQL.build(result) : [];
-        history = history.filter(function (h) { return !(h.name === entry.name && h.parent === entry.parent); });
-        history.unshift(entry);
-        if (history.length > MAX_HISTORY) history.pop();
-        renderHistory();
-        render(entry);
+        return maybeInvestigate(entry).then(function () {
+          history = history.filter(function (h) { return !(h.name === entry.name && h.parent === entry.parent); });
+          history.unshift(entry);
+          if (history.length > MAX_HISTORY) history.pop();
+          renderHistory();
+          render(entry);
+        });
       });
     }).catch(function (e) {
       showError('A análise falhou (' + (e && e.message ? e.message : 'erro desconhecido') + '). Tente de novo ou cole o código-fonte do e-mail.');
@@ -320,7 +682,7 @@
   }
 
   $file.addEventListener('change', function () {
-    handleFile($file.files && $file.files[0]);
+    handleFiles($file.files);
     $file.value = '';
   });
 
@@ -337,8 +699,7 @@
     });
   });
   $drop.addEventListener('drop', function (e) {
-    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    handleFile(f);
+    handleFiles(e.dataTransfer && e.dataTransfer.files);
   });
   // impede que soltar o arquivo fora da área faça o navegador abrir o .eml
   window.addEventListener('dragover', function (e) { e.preventDefault(); });
@@ -432,6 +793,11 @@
     // posição do marcador via CSSOM (permitido pela CSP, ao contrário de style="" no HTML)
     meter.querySelector('.meter-pin').style.left = r.score + '%';
 
+    if (entry.fromBatch && batch) {
+      var back = el('button', { type: 'button', class: 'btn btn-line btn-sm back-batch' }, '← Voltar para a triagem em lote');
+      back.addEventListener('click', renderBatch);
+      append($report, back);
+    }
     append($report, isFile ? [head, el('p', { class: 'muted small', text: r.verdict === 'neutro'
       ? 'O QR não leva a nenhum link, então não há destino para julgar.'
       : 'Sem o e-mail em volta, o veredito vem do pior alerta dos links: um alerta alto dá Phishing, um médio dá Suspeito.' })] : [head, meter]);
@@ -464,6 +830,7 @@
       ]));
     }
     if (r.techniques && r.techniques.length) append($report, attackSummary(r));
+    if (r.linkStats && r.linkStats.total) append($report, linkSummary(r));
     append($report, summaryBlock(entry));
     append($report, tabs(entry));
     append($report, actions(entry));
@@ -523,6 +890,7 @@
     var defs = entry.mode === 'arquivo' ? [
       { id: 'ind', label: 'Indicadores', count: counted, build: function () { return indicatorsTable(r); } },
       { id: 'links', label: 'Links', count: r.links.length, build: function () { return linksTable(r); } },
+      { id: 'net', label: 'Internet', count: r.online ? (r.online.dominios || []).length : null, build: function () { return internetView(entry); } },
       { id: 'kql', label: 'KQL', count: (r.kql || []).length, build: function () { return kqlView(r); } },
       { id: 'corpo', label: 'Conteúdo', count: null, build: function () { return el('pre', { class: 'raw raw-wrap', translate: 'no', text: r.bodyText || '(vazio)' }); } }
     ] : [
@@ -530,6 +898,7 @@
       { id: 'rota', label: 'Rota', count: r.route ? r.route.hops.length : 0, build: function () { return routeView(r); } },
       { id: 'links', label: 'Links', count: r.links.length, build: function () { return linksTable(r); } },
       { id: 'anexos', label: 'Anexos', count: r.attachments.length, build: function () { return attachmentsTable(r); } },
+      { id: 'net', label: 'Internet', count: r.online ? (r.online.dominios || []).length : null, build: function () { return internetView(entry); } },
       { id: 'kql', label: 'KQL', count: (r.kql || []).length, build: function () { return kqlView(r); } },
       { id: 'cab', label: 'Cabeçalhos', count: entry.msg.headers.length, build: function () { return el('pre', { class: 'raw', text: entry.msg.headerText || '(sem cabeçalhos)' }); } },
       { id: 'corpo', label: 'Texto', count: null, build: function () { return el('pre', { class: 'raw raw-wrap', text: (r.bodyText || '(sem texto)').slice(0, 200000) }); } }
@@ -544,11 +913,10 @@
       var panelId = uid + '-panel-' + d.id;
       var btn = el('button', {
         type: 'button', role: 'tab', id: tabId, class: 'tab',
-        'aria-selected': i === 0 ? 'true' : 'false', 'aria-controls': panelId, tabindex: i === 0 ? '0' : '-1'
+        'aria-selected': 'false', 'aria-controls': panelId, tabindex: '-1'
       }, [d.label, d.count !== null ? el('span', { class: 'tab-count', text: String(d.count) }) : null]);
       var panel = el('div', { role: 'tabpanel', id: panelId, 'aria-labelledby': tabId, class: 'panel', tabindex: '0' });
-      panel.hidden = i !== 0;
-      if (i === 0) append(panel, d.build());
+      panel.hidden = true;
       btn.addEventListener('click', function () { select(i); });
       btn.addEventListener('keydown', function (e) {
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -574,6 +942,10 @@
       });
     }
 
+    var start = 0;
+    defs.forEach(function (d, i) { if (d.id === entry.activeTab) start = i; });
+    entry.activeTab = null;
+    select(start);
     return el('div', { class: 'tabs' }, [list, panels]);
   }
 
@@ -600,27 +972,52 @@
             el('span', { text: i.title }),
             i.level !== 'ok' && i.mitre && i.mitre.length ? mitreChips(i.mitre) : null
           ]),
-          el('td', { class: 'mono ev', translate: 'no', text: i.evidence }),
+          el('td', { class: 'mono ev', translate: 'no' }, [
+            i.evidence,
+            i.online ? el('span', { class: 'src-online', text: 'internet · ' + (i.source || '') }) : null
+          ]),
           el('td', { class: 'mono num', text: (i.level === 'ok' || !i.weight) ? '—' : '+' + i.weight })
         ]);
       }));
   }
 
+  function linkWeight(l) {
+    return l.flags.reduce(function (a, f) { return a + (f.w || 0); }, 0);
+  }
+
   function linksTable(r) {
     if (!r.links.length) return el('p', { class: 'muted pad', text: 'Nenhum link encontrado.' });
-    var sorted = r.links.slice().sort(function (a, b) { return b.flags.length - a.flags.length; });
+    var sorted = r.links.slice().sort(function (a, b) { return linkWeight(b) - linkWeight(a); });
+    var flagged = r.links.filter(function (l) { return l.flags.some(function (f) { return f.level !== 'info'; }); }).length;
     return el('div', null, [
-      el('p', { class: 'muted small pad-b', text: 'Links aparecem desarmados (hxxp, [.]) e não são clicáveis.' }),
-      table('tbl-links', ['Texto exibido', 'Destino real', 'Alertas'], ['txt', 'dest', 'flags'],
+      el('p', { class: 'muted small pad-b', text: r.links.length + ' link' + (r.links.length > 1 ? 's' : '') + ', ' + flagged + ' com alerta. Os endereços aparecem desarmados (hxxp, [.]) e não são clicáveis. HTTPS só quer dizer que a conexão é criptografada: golpes também usam.' }),
+      table('tbl-links', ['Texto exibido', 'Destino', 'Alertas'], ['txt', 'dest', 'flags'],
         sorted.map(function (l) {
+          var dest = [
+            el('span', { class: 'proto proto-' + (l.https ? 'https' : 'http'), text: l.https ? 'HTTPS' : (l.host ? 'HTTP' : '—') }),
+            ' ',
+            el('span', { class: 'mono', translate: 'no', text: l.defanged })
+          ];
+          if (l.finalUrl) {
+            dest.push(el('span', { class: 'dest-final' }, [
+              el('span', { class: 'muted', text: '→ destino final (' + (l.finalHow || 'redirecionamento') + '): ' }),
+              el('span', { class: 'mono', translate: 'no', text: FarolAnalyzer.defang(l.finalUrl) })
+            ]));
+          }
+          (l.decoded || []).filter(function (t) { return !l.finalUrl || t.indexOf(l.finalUrl) === -1; }).slice(0, 2).forEach(function (t) {
+            dest.push(el('span', { class: 'dest-final' }, [
+              el('span', { class: 'muted', text: 'dados decodificados: ' }),
+              el('span', { class: 'mono', translate: 'no', text: t.length > 90 ? t.slice(0, 89) + '…' : t })
+            ]));
+          });
           return el('tr', null, [
             el('td', null, l.source === 'qr' || l.source === 'pdf'
               ? [el('span', { class: 'src-tag src-' + l.source, text: l.source === 'qr' ? 'QR CODE' : 'PDF' }), ' ', el('span', { class: 'muted', text: l.origin || '' })]
               : (l.text || (l.source === 'texto' ? '(no texto)' : '(sem texto)'))),
-            el('td', { class: 'mono ev', translate: 'no', text: l.defanged }),
+            el('td', { class: 'ev' }, dest),
             el('td', null, l.flags.length
               ? el('ul', { class: 'flaglist' }, l.flags.map(function (f) { return el('li', null, [levelTag(f.level), ' ', f.label]); }))
-              : el('span', { class: 'muted', text: '—' }))
+              : el('span', { class: 'muted', text: 'Nenhum alerta' }))
           ]);
         }))
     ]);
@@ -641,6 +1038,32 @@
               : el('span', { class: 'muted', text: '—' }))
           ]);
         }))
+    ]);
+  }
+
+  // ---------- raio-x dos links ----------
+  function linkSummary(r) {
+    var st = r.linkStats;
+    function tile(n, label, warn) {
+      return el('li', { class: 'xray-tile' + (warn && n ? ' is-warn' : '') }, [el('strong', { class: 'mono', text: String(n) }), el('span', { text: label })]);
+    }
+    return el('section', { class: 'xray', 'aria-label': 'Raio-X dos links' }, [
+      el('p', { class: 'xray-title' }, ['Raio-X dos links', st.senderReg ? el('span', { class: 'muted', text: ' · remetente: ' + st.senderReg }) : null]),
+      el('ul', { class: 'xray-tiles' }, [
+        tile(st.total, st.total === 1 ? 'link' : 'links'),
+        tile(st.https, 'com HTTPS'),
+        tile(st.http, 'sem HTTPS', true),
+        tile(st.external, st.external === 1 ? 'domínio diferente do remetente' : 'domínios diferentes do remetente', true),
+        tile(st.redirects, st.redirects === 1 ? 'redirecionador' : 'redirecionadores', true),
+        tile(st.flagged, 'com alerta', true)
+      ]),
+      el('ul', { class: 'xray-domains' }, st.domains.slice(0, 12).map(function (d) {
+        var kind = d.same ? 'do remetente' : d.official ? 'oficial' : 'externo';
+        return el('li', { class: 'xd' + (d.flagged ? ' is-flagged' : '') + (d.same ? ' is-same' : '') }, [
+          el('span', { class: 'mono', translate: 'no', text: d.reg }),
+          el('span', { class: 'xd-meta', text: ' ' + kind + (d.hidden ? ' · escondido' : '') + (d.count > 1 ? ' · ' + d.count + '×' : '') })
+        ]);
+      }).concat(st.domains.length > 12 ? [el('li', { class: 'xd muted', text: '+' + (st.domains.length - 12) + ' domínios' })] : []))
     ]);
   }
 
@@ -715,6 +1138,137 @@
     ]);
   }
 
+  // ---------- Internet (consulta online) ----------
+  function cellStatus(level, text, sub) {
+    return el('td', { class: 'net-' + level }, [el('span', { class: 'net-val', text: text }), sub ? el('span', { class: 'net-sub', text: sub }) : null]);
+  }
+
+  function ageOf(iso) {
+    if (!iso) return null;
+    var d = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
+    if (isNaN(d)) return null;
+    return { days: d, text: d < 1 ? 'hoje' : d < 60 ? d + ' dia' + (d > 1 ? 's' : '') : d < 730 ? Math.round(d / 30) + ' meses' : (d / 365).toFixed(1).replace('.', ',') + ' anos' };
+  }
+
+  function internetView(entry) {
+    var r = entry.result;
+    if (!r.online) {
+      var why = r.onlineError
+        ? r.onlineError
+        : !onlineStatus
+          ? 'A consulta online só funciona com o Farol hospedado na Vercel ou na Cloudflare (ela usa uma função do próprio site). Aberto direto do computador ou na extensão, o Farol trabalha só com o que está no e-mail.'
+          : !onlineEnabled
+            ? 'A consulta online está desligada. Ligue em “Consultar a internet automaticamente”, ao lado, e analise de novo.'
+            : 'Nada para consultar: o e-mail não tem domínios externos nem IP de origem público.';
+      return el('p', { class: 'muted pad', text: why });
+    }
+    var on = r.online;
+    var rows = (on.dominios || []).map(function (d) {
+      var reg = d.registro, dn = d.dns, ct = d.certificados, tr = d.popularidade, vt = d.virustotal, uh = d.urlhaus, h = d.hospedagem;
+      var age = reg && reg.ok && reg.data.found ? ageOf(reg.data.created) : null;
+      var cells = [];
+      cells.push(el('th', { scope: 'row', class: 'mono', translate: 'no', text: d.registrable }));
+      if (!reg || !reg.ok) cells.push(cellStatus('unk', 'sem resposta'));
+      else if (!reg.data.found) cells.push(cellStatus('bad', 'não registrado'));
+      else if (age) cells.push(cellStatus(age.days < 30 ? 'bad' : age.days < 180 ? 'warn' : 'good', age.text, reg.data.created ? 'desde ' + reg.data.created.slice(0, 10) : ''));
+      else cells.push(cellStatus('unk', 'sem data'));
+      cells.push(reg && reg.ok && reg.data.owner ? cellStatus('info', reg.data.owner, reg.data.ownerId ? reg.data.ownerIdType + ' ' + reg.data.ownerId : '') : cellStatus('unk', '—'));
+      if (ct && ct.ok && ct.data.count) {
+        var ca = ageOf(ct.data.first);
+        cells.push(cellStatus(ca && ca.days < 14 ? 'warn' : 'good', ct.data.count + ' certificado' + (ct.data.count > 1 ? 's' : ''), (ca ? 'primeiro há ' + ca.text : '') + (ct.data.issuer ? ' · ' + ct.data.issuer : '')));
+      } else cells.push(cellStatus(ct && ct.ok ? 'warn' : 'unk', ct && ct.ok ? 'nenhum' : 'sem resposta'));
+      if (dn && dn.ok) {
+        var bits = [];
+        bits.push(dn.data.mx.length ? 'recebe e-mail' : 'sem MX');
+        bits.push(dn.data.dmarc ? 'DMARC p=' + dn.data.dmarc : 'sem DMARC');
+        if (dn.data.bimi) bits.push('BIMI');
+        cells.push(cellStatus(!dn.data.exists ? 'bad' : (dn.data.dmarc === 'reject' || dn.data.dmarc === 'quarantine') ? 'good' : 'info', dn.data.exists ? 'no ar' : 'fora do ar', bits.join(' · ')));
+      } else cells.push(cellStatus('unk', 'sem resposta'));
+      cells.push(h && h.ok && h.data ? cellStatus('info', h.data.name || h.data.asn, h.data.asn + (h.data.country ? ' · ' + h.data.country : '') + ' · ' + h.data.ip) : cellStatus('unk', '—'));
+      var rep = [];
+      var repLevel = 'good';
+      if (vt && vt.ok) {
+        if (!vt.data.known) rep.push('VirusTotal: desconhecido');
+        else { rep.push('VirusTotal: ' + vt.data.malicious + ' malicioso'); if (vt.data.malicious >= 2) repLevel = 'bad'; else if (vt.data.malicious === 1) repLevel = 'warn'; }
+      }
+      if (uh && uh.ok) { rep.push(uh.data.listed ? 'URLhaus: listado' : 'URLhaus: limpo'); if (uh.data.listed) repLevel = 'bad'; }
+      if (tr && tr.ok) rep.push(tr.data.rank ? 'Tranco #' + tr.data.rank : 'fora do ranking Tranco');
+      cells.push(cellStatus(rep.length ? repLevel : 'unk', rep.length ? (repLevel === 'bad' ? 'listado' : repLevel === 'warn' ? 'atenção' : 'sem registros') : '—', rep.join(' · ')));
+      return el('tr', null, cells);
+    });
+
+    var gsb = on.safebrowsing;
+    var fontes = on.fontes || {};
+    var off = Object.keys(SOURCE_NAMES).filter(function (k) { return k !== 'urlscan' && !fontes[k]; }).map(function (k) { return SOURCE_NAMES[k]; });
+
+    var scanTargets = (r.onlineTargets && r.onlineTargets.urls || []).slice(0, 4);
+    var scanBlock = fontes.urlscan && scanTargets.length ? el('div', { class: 'urlscan' }, [
+      el('h3', { class: 'kql-title', text: 'Abrir a página num navegador isolado (urlscan.io)' }),
+      el('p', { class: 'muted small', text: 'O urlscan visita o link e devolve o que a página mostra, se imita alguma marca e se já é conhecida como maliciosa. Atenção: visitar o link conta como clique. Em simulações de phishing e em links com token do destinatário, isso registra o clique no nome da vítima.' }),
+      el('ul', { class: 'urlscan-list' }, scanTargets.map(function (u) { return urlscanItem(entry, u); }))
+    ]) : null;
+
+    return el('div', { class: 'net' }, [
+      el('p', { class: 'muted small pad-b', text: 'Consultado em ' + DATE.format(new Date(on.consultado_em)) + '. Verde: sinal de site estabelecido. Amarelo: atenção. Vermelho: sinal forte de golpe.' }),
+      gsb && gsb.ok ? el('p', { class: 'note ' + (gsb.data.length ? '' : 'note-blue'), text: gsb.data.length ? 'Google Safe Browsing lista ' + gsb.data.length + ' link(s) deste e-mail como perigoso(s).' : 'Google Safe Browsing: nenhum link deste e-mail está na lista de sites perigosos.' }) : null,
+      rows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'tbl tbl-net' }, [
+        el('thead', null, el('tr', null, ['Domínio', 'Idade', 'Titular', 'Certificados', 'DNS e e-mail', 'Hospedagem', 'Reputação'].map(function (h, i) { return el('th', { scope: 'col', class: 'w-n' + i, text: h }); }))),
+        el('tbody', null, rows)
+      ])) : el('p', { class: 'muted pad', text: 'Nenhum domínio externo para consultar.' }),
+      scanBlock,
+      off.length ? el('p', { class: 'muted small', text: 'Sem chave configurada no servidor: ' + off.join(', ') + '. Veja o README para ativar.' }) : null,
+      el('p', { class: 'muted small' }, ['Fontes: Registro.br/RDAP, crt.sh, DNS da Cloudflare, Team Cymru (hospedagem), Tranco' + (fontes.virustotal ? ', VirusTotal' : '') + (fontes.urlhaus ? ', URLhaus' : '') + (fontes.safebrowsing ? ', Google Safe Browsing' : '') + '.'])
+    ]);
+  }
+
+  function urlscanItem(entry, url) {
+    var li = el('li', { class: 'urlscan-item' });
+    var btn = el('button', { type: 'button', class: 'btn btn-line btn-sm' }, 'Escanear');
+    var info = el('span', { class: 'urlscan-info muted small' });
+    append(li, [el('span', { class: 'mono', translate: 'no', text: FarolAnalyzer.defang(url) }), el('span', { class: 'urlscan-row' }, [btn, info])]);
+    var armed = false;
+    btn.addEventListener('click', function () {
+      if (!armed) {
+        armed = true;
+        btn.textContent = 'Confirmar: visitar o link';
+        info.textContent = 'Isso conta como clique no link.';
+        return;
+      }
+      btn.disabled = true;
+      var start = Date.now();
+      info.textContent = 'Enviando…';
+      FarolOnline.urlscanStart(url).then(function (s) {
+        return new Promise(function (resolve, reject) {
+          (function poll() {
+            var secs = Math.round((Date.now() - start) / 1000);
+            info.textContent = 'Abrindo a página no urlscan… ' + secs + ' s (costuma levar 15 a 40 s)';
+            if (secs > 90) { reject(new Error('o urlscan demorou demais')); return; }
+            setTimeout(function () {
+              FarolOnline.urlscanPoll(s.uuid).then(function (res) { if (res.pronto) resolve(res); else poll(); }, reject);
+            }, 5000);
+          })();
+        });
+      }).then(function (res) {
+        info.textContent = '';
+        var parts = [res.malicioso ? 'MALICIOSO' : 'sem veredito malicioso', res.dominio_final ? 'destino ' + res.dominio_final : '', res.titulo ? '“' + res.titulo + '”' : '', res.marcas.length ? 'imita: ' + res.marcas.join(', ') : ''].filter(Boolean);
+        append(info, [el('span', { class: res.malicioso ? 'is-warn' : '', text: parts.join(' · ') + ' · ' }), el('a', { href: res.relatorio, target: '_blank', rel: 'noopener noreferrer', text: 'relatório completo' })]);
+        if (res.malicioso || res.marcas.length) {
+          FarolAnalyzer.addFindings(entry.result, [{
+            id: 'net-urlscan', level: res.malicioso ? 'alto' : 'medio', weight: res.malicioso ? 30 : 12, source: 'urlscan.io', link: res.relatorio,
+            title: res.malicioso ? 'urlscan: página maliciosa' : 'urlscan: página imita ' + res.marcas.join(', '),
+            evidence: FarolAnalyzer.defang(url) + (res.marcas.length ? ' · marcas: ' + res.marcas.join(', ') : '')
+          }]);
+          entry.activeTab = 'net';
+          render(entry);
+        }
+      }).catch(function (e) {
+        btn.disabled = false;
+        info.textContent = 'Falhou: ' + (e && e.message ? e.message : 'erro');
+      });
+    });
+    return li;
+  }
+
   // ---------- KQL ----------
   function kqlView(r) {
     if (!r.kql || !r.kql.length) return el('p', { class: 'muted pad', text: 'Sem dados suficientes (remetente, links ou anexos) para montar consultas.' });
@@ -761,6 +1315,7 @@
       }) : [],
       qr_codes: r.qr ? r.qr.codes.map(function (c) { return { conteudo: FarolAnalyzer.defang(c.data), onde: c.origin }; }) : [],
       kql: (r.kql || []).map(function (q) { return { titulo: q.title, consulta: q.query }; }),
+      internet: r.online ? { consultado_em: r.online.consultado_em, dominios: r.online.dominios, safebrowsing: r.online.safebrowsing } : null,
       links: r.links.map(function (l) { return { texto: l.text, origem: l.source, onde: l.origin || '', url_desarmada: l.defanged, alertas: l.flags.map(function (f) { return f.label; }) }; }),
       anexos: r.attachments.map(function (a) { return { nome: a.filename, tipo: a.contentType, bytes: a.size, sha256: a.sha256, alertas: a.flags.map(function (f) { return f.label; }) }; })
     };

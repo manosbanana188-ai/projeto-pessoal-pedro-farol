@@ -39,6 +39,22 @@ O arquivo analisado é **hostil por definição**. Ele pode trazer HTML com scri
 | 22 | Cabeçalho Received forjado | A rota marca saltos com horário fora de ordem e explica que os cabeçalhos abaixo do seu servidor podem ser forjados. A "origem" é o primeiro IP público, uma pista e não uma prova. | `js/route.js` |
 | 23 | Regressão silenciosa | 19 testes automatizados (parser, regras, KQL, ATT&CK, rota e vereditos), CodeQL e Dependabot no GitHub Actions. | `tests/`, `.github/` |
 
+## Consulta online (opcional)
+
+Ligada por padrão quando o site está hospedado com a função; o usuário desliga na própria página e a escolha fica salva no navegador. A tela de privacidade muda o texto conforme a opção.
+
+| # | Risco | Controle |
+|---|---|---|
+| 24 | Vazar o conteúdo do e-mail | O navegador envia só domínios, até 10 URLs e o IP de origem. Corpo, cabeçalhos e anexos nunca saem. |
+| 25 | SSRF / servidor usado para acessar o site do golpe | A função só fala com uma lista fixa de hosts (RDAP, Registro.br, crt.sh, DNS da Cloudflare, Tranco, Safe Browsing, VirusTotal, URLhaus, urlscan). O domínio do e-mail vai só como parâmetro para esses serviços, e há teste automatizado garantindo que nenhuma outra chamada acontece. IPs privados e de metadados de nuvem (169.254.x) são recusados. |
+| 26 | Abuso da função (uso das suas chaves por terceiros) | Checagem de origem (só o próprio site ou `ALLOWED_ORIGINS`), limite de 40 consultas a cada 10 min por IP, corpo de no máximo 20 KB, no máximo 6 domínios, 10 URLs e 3 IPs por pedido. Para produção com tráfego real, ative também o Firewall/Rate Limiting da Vercel ou da Cloudflare, porque o limite em memória vale por instância. |
+| 27 | Chaves expostas | As chaves ficam só em variáveis de ambiente do servidor e nunca vão para o navegador. Sem chave, a fonte é ignorada. |
+| 28 | Resposta de terceiro maliciosa | Cada resposta é reduzida a campos simples com tamanho limitado e exibida com `textContent`. Os links para relatórios externos usam `rel="noopener noreferrer"`. |
+| 29 | Clique acidental no link (urlscan) | O urlscan nunca roda sozinho: precisa de dois cliques ("Escanear" › "Confirmar: visitar o link"), com aviso de que conta como clique. Isso importa em simulações de phishing e em links com token do destinatário. O envio é `unlisted`. |
+| 30 | Travamento | Cada fonte tem tempo limite de 5 a 12 s. A tela de contagem tem o botão "Ver resultado sem esperar" e um corte automático em 35 s. A análise local já está pronta antes da consulta começar. |
+
+O operador do site (você) e os serviços consultados passam a ver os domínios investigados, e a Vercel e a Cloudflare guardam logs de acesso da função. Isso precisa estar claro para quem usa o site.
+
 ## Testes feitos
 
 - `npm test`: 19 testes automatizados, incluindo escape de KQL, RLO, multipart aninhado, cabeçalho gigante e arquivo binário.
