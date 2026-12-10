@@ -1,0 +1,74 @@
+Return-Path: <joao.silva@empresa.com.br>
+Received: from NB-JOAO (10.30.4.40) by mbx01.empresa.com.br with ESMTPSA; Wed, 9 Dec 2026 08:40:13 -0300
+Authentication-Results: mx-in.empresa.com.br; spf=pass smtp.mailfrom=empresa.com.br; dkim=pass header.d=empresa.com.br; dmarc=pass header.from=empresa.com.br
+From: Joao Silva <joao.silva@empresa.com.br>
+To: seguranca@empresa.com.br
+Subject: =?UTF-8?Q?[Reportado]_Aviso=3A_sua_conta_ser=C3=A1_bloqueada?=
+Date: Wed, 9 Dec 2026 08:40:12 -0300
+Message-ID: <relato-8812@empresa.com.br>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="REL"
+
+--REL
+Content-Type: text/plain; charset=utf-8
+
+Recebi esse e-mail estranho, podem verificar? Não cliquei em nada.
+
+--REL
+Content-Type: message/rfc822; name="e-mail-suspeito.eml"
+Content-Disposition: attachment; filename="e-mail-suspeito.eml"
+
+Return-Path: <bounce@mailer-xyz.ru>
+Received: from mx-in.empresa.com.br (mx-in.empresa.com.br [10.20.0.15])
+	by mbx01.empresa.com.br with ESMTPS id 7c1d; Wed, 9 Dec 2026 08:14:09 -0300
+Received: from mail.micros0ft-suporte.com (unknown [185.193.12.7])
+	by mx-in.empresa.com.br with ESMTP id 4f9a; Wed, 9 Dec 2026 08:14:02 -0300
+Received: from [10.0.0.5] (helo=desktop-k2)
+	by mail.micros0ft-suporte.com with ESMTPA; Wed, 9 Dec 2026 11:58:40 -0300
+Authentication-Results: mx-in.empresa.com.br;
+	spf=fail (sender IP is 185.193.12.7) smtp.mailfrom=micros0ft-suporte.com;
+	dkim=none;
+	dmarc=fail action=quarantine header.from=micros0ft-suporte.com
+From: =?UTF-8?B?U3Vwb3J0ZSBNaWNyb3NvZnQ=?= <no-reply@micros0ft-suporte.com>
+Reply-To: cobranca.fatura@gmail.com
+To: colaborador@empresa.com.br
+Subject: =?UTF-8?B?QXZpc286IHN1YSBjb250YSBzZXLDoSBibG9xdWVhZGEgZW0gMjQgaG9yYXM=?=
+Date: Wed, 9 Dec 2026 08:13:55 -0300
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="==MIX=="
+
+--==MIX==
+Content-Type: multipart/alternative; boundary="==ALT=="
+
+--==ALT==
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Detectamos atividade suspeita. Acesse https://account.microsoft.com/securit=
+y para verificar sua conta.
+--==ALT==
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHkgc3R5bGU9ImZvbnQtZmFtaWx5OlNlZ29lIFVJIj4KPHA+UHJlemFkbyhhKSB1
+c3XDoXJpbyhhKSw8L3A+CjxwPkRldGVjdGFtb3MgYXRpdmlkYWRlIHN1c3BlaXRhIG5hIHN1YSBj
+b250YS4gU3VhIGNvbnRhIHNlcsOhIGJsb3F1ZWFkYSBlbSAyNCBob3JhcyBzZSB2b2PDqiBuw6Nv
+IGNvbmZpcm1hciBzZXVzIGRhZG9zLjwvcD4KPHA+PGEgaHJlZj0iaHR0cDovLzE4NS4xOTMuMTIu
+Ny9vZmZpY2UvbG9naW4ucGhwP3U9Y29sYWJvcmFkb3IiPmh0dHBzOi8vYWNjb3VudC5taWNyb3Nv
+ZnQuY29tL3NlY3VyaXR5PC9hPjwvcD4KPHA+UGFyYSBzdWEgc2VndXJhbsOnYSwgdmVyaWZpcXVl
+IHN1YSBjb250YSBpbWVkaWF0YW1lbnRlLjwvcD4KPHA+RXF1aXBlIGRlIFNlZ3VyYW7Dp2EgTWlj
+cm9zb2Z0PC9wPgo8aW1nIHNyYz0iaHR0cHM6Ly90cmFja2VyLmV4YW1wbGUtZXZpbC50b3AvcC5n
+aWYiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiPgo8L2JvZHk+PC9odG1sPg==
+--==ALT==--
+
+--==MIX==
+Content-Type: text/html; name="Fatura_Dezembro.pdf.html"
+Content-Disposition: attachment; filename="Fatura_Dezembro.pdf.html"
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGZvcm0gYWN0aW9uPSdodHRwczovL2NvbGV0YS5taWNyb3MwZnQtc3Vwb3J0
+ZS5jb20vcG9zdC5waHAnIG1ldGhvZD0ncG9zdCc+PGlucHV0IHR5cGU9J3Bhc3N3b3JkJyBuYW1l
+PSdwJz48L2Zvcm0+PC9ib2R5PjwvaHRtbD4=
+--==MIX==--
+
+--REL--

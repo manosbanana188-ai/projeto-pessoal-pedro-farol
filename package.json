@@ -1,0 +1,20 @@
+{
+  "name": "farol",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Triagem de e-mails reportados como phishing, 100% no navegador.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "node scripts/build-extensao.mjs && node scripts/build-html-unico.mjs",
+    "build:extensao": "node scripts/build-extensao.mjs",
+    "build:html": "node scripts/build-html-unico.mjs",
+    "avaliar": "node scripts/avaliar.mjs",
+    "serve": "npx --yes http-server web -p 8080 -c-1"
+  },
+  "devDependencies": {
+    "linkedom": "0.18.15"
+  }
+}
