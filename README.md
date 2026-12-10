@@ -21,7 +21,8 @@ O Farol recebe o arquivo `.eml` de um e-mail reportado e devolve um **veredito**
 | **Rota do e-mail** | Cada servidor dos cabeçalhos `Received`, com IP, país (base local), protocolo, tempo entre saltos e alerta de horário fora de ordem. |
 | **MITRE ATT&CK** | Cada indicador aponta a técnica: T1566.002, T1656, T1036.007, T1672… |
 | **Caça (KQL)** | Consultas prontas para Microsoft Defender XDR e Sentinel: quem mais recebeu, quem clicou, outros e-mails com os mesmos links, onde o anexo apareceu. |
-| **Saída** | IOCs desarmados, relatório TXT para o chamado e JSON para SIEM/SOAR. |
+| **Triagem em lote** | Vários `.eml` ou um `.mbox` de uma vez (até 300): tabela com veredito, links sem HTTPS, domínios externos e alertas, com filtros, busca e exportação CSV. Cada relatório também traz o **Raio-X dos links**. |
+| **Saída** | IOCs desarmados, relatório TXT para o chamado, JSON para SIEM/SOAR e CSV do lote. |
 
 Como funciona, passo a passo: [`web/como-funciona.html`](web/como-funciona.html). Revisão de segurança: [`SEGURANCA.md`](SEGURANCA.md).
 

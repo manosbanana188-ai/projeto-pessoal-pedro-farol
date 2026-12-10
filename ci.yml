@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  testar-e-montar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Testes
+        run: npm test
+      - name: Montar extensão e HTML de arquivo único
+        run: npm run build
+      - name: Compactar extensão para a Chrome Web Store
+        run: cd dist/extensao-chrome && zip -qr ../farol-extensao-chrome.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farol-extensao-chrome
+          path: dist/farol-extensao-chrome.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farol-html-unico
+          path: dist/html/

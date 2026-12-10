@@ -1,0 +1,5 @@
+name: Farol
+paths-ignore:
+  - web/vendor
+  - web/js/amostras.js
+  - dist

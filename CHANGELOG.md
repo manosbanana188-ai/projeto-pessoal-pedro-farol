@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0 — 2026-12-10
+- **Triagem em lote**: selecione ou arraste vários `.eml` de uma vez, ou um arquivo `.mbox`, até 300 e-mails. O Farol analisa todos e monta uma tabela com veredito, pontuação, links, links sem HTTPS, domínios diferentes do remetente e os principais alertas de cada e-mail.
+  - **Filtros**: veredito, "com link sem HTTPS", "com links para outros domínios", "com redirecionador", "com anexo" e busca por assunto, remetente ou domínio.
+  - **Ordenação**: mais suspeitos primeiro.
+  - Clique numa linha para abrir o relatório completo e voltar ao lote.
+  - E-mails encaminhados como anexo entram no lote automaticamente.
+  - **Exportar CSV**, já protegido contra injeção de fórmula no Excel.
+- **Raio-X dos links** em cada relatório: total de links, com HTTPS, sem HTTPS, domínios diferentes do remetente, redirecionadores e links com alerta, além da lista de domínios marcados como "do remetente", "oficial", "externo" ou "escondido".
+
+## 1.4.0 — 2026-12-10
+- **Análise de links muito mais completa**:
+  - **Redirecionadores**: decodifica destinos escondidos em base64 no caminho ou em parâmetros (`?url=`, `?redirect=`, `?u=`…) e analisa o destino final, marcado como "Destino final".
+  - **Cara de serviço público fora do gov.br**: domínios com MEI, CPF, CNPJ, Receita, Detran, INSS, IPVA, CNH… junto de "declarar", "consulta", "regularizar", "nacional", "portal"… Vale para links e para o remetente.
+  - **Palavras de isca no domínio**: login, atualizar, desbloqueio, senha, premio, segunda via…
+  - **Estrutura fora do padrão**: porta incomum, muitos subdomínios, nome longo, vários hífens, letras misturadas com números, caminho pedindo login, URL longa ou muito codificada, e-mail do destinatário dentro da URL.
+  - **Contexto**: link-armadilha para robôs (honeypot), rastreamento de cliques, plataforma de envio em massa, pixel de rastreio e imagens remotas.
+- A aba Links mostra HTTPS ou HTTP em cada link, o destino final decodificado e os dados escondidos, e ordena os links do mais suspeito para o menos suspeito.
+- Motivo: um golpe do MEI (`declararmeumei.com.br` → `centralmeinacional.com.br`) passava sem alertas nos links.
+
 ## 1.3.0 — 2026-12-10
 - **Imagem com QR code ou PDF direto na análise**: além do .eml, a página aceita PNG, JPG, WebP, GIF e PDF, e dá para colar um print com Ctrl+V. O Farol lê os QR codes e os links e analisa os destinos. Sem o e-mail em volta, o veredito vem do pior alerta (alto = Phishing, médio = Suspeito).
 - **Pix**: quando o QR é uma cobrança Pix (BR Code), o relatório mostra recebedor, cidade, valor, chave ou URL da cobrança dinâmica. A URL também é analisada.

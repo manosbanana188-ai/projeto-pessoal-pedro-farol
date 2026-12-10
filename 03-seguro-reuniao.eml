@@ -1,0 +1,23 @@
+Return-Path: <marina.costa@empresa.com.br>
+Received: from mbx02.empresa.com.br (10.20.0.22) by mbx01.empresa.com.br with ESMTPS; Mon, 7 Dec 2026 09:30:02 -0300
+Received: from NB-MARINA (10.30.4.17) by mbx02.empresa.com.br with ESMTPSA; Mon, 7 Dec 2026 09:30:01 -0300
+Authentication-Results: mx-in.empresa.com.br;
+       spf=pass smtp.mailfrom=empresa.com.br;
+       dkim=pass header.d=empresa.com.br;
+       dmarc=pass header.from=empresa.com.br
+From: Marina Costa <marina.costa@empresa.com.br>
+To: equipe-ti@empresa.com.br
+Subject: =?UTF-8?Q?Reuni=C3=A3o_de_planejamento_Q1?=
+Date: Mon, 7 Dec 2026 09:30:00 -0300
+Message-ID: <20261207093000.1234@empresa.com.br>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Oi, pessoal,
+
+A reunião de planejamento do primeiro trimestre ficou para quinta, às 10h, na sala 3.
+A pauta está em https://intranet.empresa.com.br/agenda/q1
+
+Abraço,
+Marina
